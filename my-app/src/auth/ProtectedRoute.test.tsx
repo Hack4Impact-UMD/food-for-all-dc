@@ -13,10 +13,7 @@ jest.mock("./AuthProvider", () => ({
 
 const renderProtectedRoute = () =>
   render(
-    <MemoryRouter
-      initialEntries={["/clients"]}
-      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
-    >
+    <MemoryRouter initialEntries={["/clients"]}>
       <Routes>
         <Route path="/" element={<div>Login</div>} />
         <Route

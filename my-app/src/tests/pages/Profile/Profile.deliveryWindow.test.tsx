@@ -166,10 +166,7 @@ const emptySnapshot = { docs: [], empty: true, forEach: () => undefined };
 
 const renderProfile = () =>
   render(
-    <MemoryRouter
-      initialEntries={["/profile/client-1"]}
-      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
-    >
+    <MemoryRouter initialEntries={["/profile/client-1"]}>
       <Routes>
         <Route path="/profile/:clientId" element={<Profile />} />
       </Routes>
