@@ -2,8 +2,9 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { DayPilot } from "@daypilot/daypilot-lite-react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import CalendarPage from "./CalendarPage";
+import { getTodayDayPilotDate } from "./components/calendarDateRange";
 import { DeliveryEvent } from "../../types/calendar-types";
 
 const mockDayPilot = DayPilot;
@@ -209,6 +210,15 @@ const renderCalendarPage = (date = "2026-03-10") =>
       <CalendarPage />
     </MemoryRouter>
   );
+
+const BackButton = () => {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      browser-back
+    </button>
+  );
+};
 
 describe("CalendarPage stale fetch protection", () => {
   beforeEach(() => {
@@ -433,6 +443,55 @@ describe("CalendarPage stale fetch protection", () => {
 
     await waitFor(() => {
       expect(getMonthCalls()).toHaveLength(2);
+    });
+  });
+
+  it("does not snap back to an intermediate date on rapid next clicks", async () => {
+    mockGetEventsByDateRange.mockImplementation(async () => []);
+    const dayKey = (start: unknown) =>
+      start instanceof Date ? start.toISOString().slice(0, 10) : "";
+
+    renderCalendarPage("2026-03-16");
+    await screen.findByTestId("current-date");
+
+    fireEvent.click(screen.getByRole("button", { name: "next-day" }));
+    fireEvent.click(screen.getByRole("button", { name: "next-day" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("current-date").textContent).toBe("2026-03-18");
+    });
+    // Let any pending router transitions and effects settle.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    expect(screen.getByTestId("current-date").textContent).toBe("2026-03-18");
+    const dayStarts = mockGetEventsByDateRange.mock.calls.map((call) => dayKey(call[0]));
+    const firstFinal = dayStarts.indexOf("2026-03-18");
+    expect(firstFinal).toBeGreaterThanOrEqual(0);
+    expect(dayStarts.slice(firstFinal)).not.toContain("2026-03-17");
+  });
+
+  it("returns to today when navigating back to /calendar without a date", async () => {
+    mockGetEventsByDateRange.mockImplementation(async () => []);
+
+    render(
+      <MemoryRouter initialEntries={["/calendar", "/calendar?date=2026-03-10"]} initialIndex={1}>
+        <BackButton />
+        <CalendarPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("current-date").textContent).toBe("2026-03-10");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "browser-back" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("current-date").textContent).toBe(
+        getTodayDayPilotDate().toString("yyyy-MM-dd")
+      );
     });
   });
 });

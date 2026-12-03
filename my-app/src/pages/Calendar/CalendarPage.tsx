@@ -103,13 +103,22 @@ const CalendarPage: React.FC = React.memo(() => {
     return getTodayDayPilotDate();
   };
   const [currentDate, setCurrentDate] = useState<DayPilot.Date>(getInitialDate());
+  // Date most recently written to the URL by updateCurrentDate that the router
+  // has not applied yet (see the URL sync effect below).
+  const pendingUrlDateRef = useRef<string | null>(null);
+  // Date in the URL as of the last applied location.
+  const urlDateRef = useRef<string | null>(searchParams.get("date"));
   // Custom function to update both state and URL params
   const updateCurrentDate = useCallback(
     (newDate: DayPilot.Date) => {
+      const dateKey = newDate.toString("yyyy-MM-dd");
+      // Writing the date the URL already has leaves searchParams unchanged, so the
+      // sync effect would never run to clear a pending marker.
+      pendingUrlDateRef.current = dateKey === urlDateRef.current ? null : dateKey;
       setCurrentDate(newDate);
       setSearchParams((prev) => {
         const newParams = new URLSearchParams(prev);
-        newParams.set("date", newDate.toString("yyyy-MM-dd"));
+        newParams.set("date", dateKey);
         return newParams;
       });
     },
@@ -584,12 +593,31 @@ const CalendarPage: React.FC = React.memo(() => {
   // Runs only when the URL changes, not when currentDate changes: updateCurrentDate
   // sets currentDate immediately but the router applies the URL update in a
   // transition, so reacting to currentDate here would briefly see the old URL and
-  // snap the date back, triggering extra out-of-order fetches.
+  // snap the date back, triggering extra out-of-order fetches. For the same reason,
+  // while one of our own URL writes is pending, an older date from an earlier write
+  // (e.g. rapid prev/next clicks) is ignored rather than applied.
   useEffect(() => {
     const dateParam = searchParams.get("date");
+    const pendingDate = pendingUrlDateRef.current;
+    urlDateRef.current = dateParam;
+
     if (!dateParam) {
+      // e.g. Back to /calendar, or the sidebar link: show today.
+      pendingUrlDateRef.current = null;
+      const today = getTodayDayPilotDate();
+      setCurrentDate((prev) =>
+        prev.toString("yyyy-MM-dd") === today.toString("yyyy-MM-dd") ? prev : today
+      );
       return;
     }
+
+    if (pendingDate !== null) {
+      if (dateParam !== pendingDate) {
+        return;
+      }
+      pendingUrlDateRef.current = null;
+    }
+
     let urlDate: DayPilot.Date;
     try {
       urlDate = new DayPilot.Date(dateParam);
