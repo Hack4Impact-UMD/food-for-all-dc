@@ -1818,7 +1818,7 @@ const Profile = () => {
             </Typography>
             {isEditing ? (
               <CustomTextField
-                name="Please specify preferred food (e.g. fresh produce, sliced cheese)."
+                name="dietaryPreferences"
                 value={
                   typeof clientProfile.deliveryDetails?.dietaryRestrictions?.dietaryPreferences ===
                   "string"
