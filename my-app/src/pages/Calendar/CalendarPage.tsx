@@ -580,21 +580,27 @@ const CalendarPage: React.FC = React.memo(() => {
     return unsubscribe;
   }, [fetchEvents, invalidateMonthEventsCache]);
 
-  // Handle URL parameter changes (e.g., browser back/forward, direct URL access)
+  // Handle URL parameter changes (e.g., browser back/forward, direct URL access).
+  // Runs only when the URL changes, not when currentDate changes: updateCurrentDate
+  // sets currentDate immediately but the router applies the URL update in a
+  // transition, so reacting to currentDate here would briefly see the old URL and
+  // snap the date back, triggering extra out-of-order fetches.
   useEffect(() => {
     const dateParam = searchParams.get("date");
-    if (dateParam) {
-      try {
-        const urlDate = new DayPilot.Date(dateParam);
-        // Only update if different from current date to avoid infinite loops
-        if (urlDate.toString("yyyy-MM-dd") !== currentDate.toString("yyyy-MM-dd")) {
-          setCurrentDate(urlDate);
-        }
-      } catch {
-        // If date param is invalid, don't update
-      }
+    if (!dateParam) {
+      return;
     }
-  }, [searchParams, currentDate]); // Fixed: use stable dependencies
+    let urlDate: DayPilot.Date;
+    try {
+      urlDate = new DayPilot.Date(dateParam);
+    } catch {
+      // If date param is invalid, don't update
+      return;
+    }
+    setCurrentDate((prev) =>
+      prev.toString("yyyy-MM-dd") === urlDate.toString("yyyy-MM-dd") ? prev : urlDate
+    );
+  }, [searchParams]);
 
   // Initial data fetch - combined for better performance
   useEffect(() => {
