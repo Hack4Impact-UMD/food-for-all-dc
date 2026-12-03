@@ -431,7 +431,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -452,7 +451,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -545,7 +543,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -593,7 +590,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -634,7 +630,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -679,7 +674,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile" element={<Profile />} />
@@ -733,7 +727,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -761,7 +754,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -785,7 +777,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -821,7 +812,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -866,7 +856,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -910,7 +899,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -947,7 +935,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -974,7 +961,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -1014,7 +1000,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -1041,7 +1026,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -1077,7 +1061,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />
@@ -1128,7 +1111,6 @@ describe("Profile address autocomplete lifecycle", () => {
     render(
       <MemoryRouter
         initialEntries={["/profile/client-1"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/profile/:clientId" element={<Profile />} />

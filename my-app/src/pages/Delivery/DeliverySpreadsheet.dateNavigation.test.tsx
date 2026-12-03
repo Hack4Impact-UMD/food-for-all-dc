@@ -283,10 +283,7 @@ const LocationProbe = () => {
 
 const renderRoutes = () =>
   render(
-    <MemoryRouter
-      future={{ v7_relativeSplatPath: true, v7_startTransition: true }}
-      initialEntries={["/routes?date=2026-07-25"]}
-    >
+    <MemoryRouter initialEntries={["/routes?date=2026-07-25"]}>
       <LocationProbe />
       <DeliverySpreadsheet />
     </MemoryRouter>
