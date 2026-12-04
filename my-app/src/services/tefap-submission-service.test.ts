@@ -63,12 +63,14 @@ beforeEach(() => {
 });
 
 describe("defaultCertExpiry", () => {
-  it("adds the template's validity window to the submission date", () => {
-    expect(defaultCertExpiry(12, new Date("2026-03-15T12:00:00Z"))).toBe("2027-03-15");
+  it("expires on Sept 30 of the same year for January through September", () => {
+    expect(defaultCertExpiry(new Date("2026-03-15T12:00:00Z"))).toBe("2026-09-30");
+    expect(defaultCertExpiry(new Date("2027-09-30T12:00:00Z"))).toBe("2027-09-30");
   });
 
-  it("supports windows shorter than a year", () => {
-    expect(defaultCertExpiry(6, new Date("2026-01-31T12:00:00Z"))).toBe("2026-07-31");
+  it("expires on Sept 30 of the next year from October 1 on", () => {
+    expect(defaultCertExpiry(new Date("2026-10-01T12:00:00Z"))).toBe("2027-09-30");
+    expect(defaultCertExpiry(new Date("2026-12-31T12:00:00Z"))).toBe("2027-09-30");
   });
 });
 

@@ -37,7 +37,6 @@ const form = (over: Partial<TefapForm> = {}): TefapForm =>
     fileName: "form.pdf",
     fileSize: 100,
     pageCount: 1,
-    certValidityMonths: 12,
     fields: [],
     createdAt: new Date("2026-01-01"),
     updatedAt: new Date("2026-01-01"),

@@ -93,7 +93,6 @@ const existingForm = (over: Record<string, unknown> = {}) => ({
     fileName: "form.pdf",
     fileSize: 1000,
     pageCount: 2,
-    certValidityMonths: 12,
     fields: [field("a")],
     createdAt: new Date("2026-01-01"),
     updatedAt: new Date("2026-01-01"),

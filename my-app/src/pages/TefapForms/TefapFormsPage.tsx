@@ -38,7 +38,6 @@ import FieldMapEditor from "./FieldMapDialog";
 import BulkDownloadDialog from "./BulkDownloadDialog";
 import {
   cardSx,
-  metaChipSx,
   pageContainerSx,
   pageSubtitleSx,
   pageTitleSx,
@@ -219,7 +218,6 @@ const TefapFormsPage: React.FC = () => {
                     <TableCell align="right">Version</TableCell>
                     <TableCell align="right">Fields</TableCell>
                     <TableCell align="right">Pages</TableCell>
-                    <TableCell align="right">Cert valid</TableCell>
                     <TableCell>Status</TableCell>
                     <TableCell>Updated</TableCell>
                     <TableCell align="right">Actions</TableCell>
@@ -247,13 +245,6 @@ const TefapFormsPage: React.FC = () => {
                       <TableCell align="right">{form.version}</TableCell>
                       <TableCell align="right">{form.fields.length}</TableCell>
                       <TableCell align="right">{form.pageCount}</TableCell>
-                      <TableCell align="right">
-                        <Chip
-                          size="small"
-                          label={`${form.certValidityMonths} mo`}
-                          sx={metaChipSx}
-                        />
-                      </TableCell>
                       <TableCell>
                         <Chip
                           size="small"
