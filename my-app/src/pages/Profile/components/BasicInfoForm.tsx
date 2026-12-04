@@ -101,7 +101,21 @@ const BasicInfoForm: React.FC<BasicInfoFormProps> = ({
           ADDRESS <span className="required-asterisk">*</span>
         </Typography>
         {renderField("address", "text", addressInputRef)}{" "}
-        {isEditing && <Box sx={{ minHeight: "24px" }} />}
+        {isEditing && addressError ? (
+          <Typography
+            role="alert"
+            variant="body2"
+            sx={{
+              color: "var(--color-error-text)",
+              fontSize: "0.875rem",
+              marginTop: "4px",
+            }}
+          >
+            {addressError}
+          </Typography>
+        ) : (
+          isEditing && <Box sx={{ minHeight: "24px" }} />
+        )}
       </Box>
       {/* Address 2 */}
       <Box>

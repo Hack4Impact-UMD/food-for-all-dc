@@ -18,9 +18,18 @@
   font-weight: 600 !important;
 }
 
-/* Make the secondary text (city, state, country) smaller and lighter */
-.pac-item span:not(.pac-item-query) {
+/* Make the secondary text (city, state, country) smaller and lighter.
+   Direct-child selector only: a descendant selector would also hit the
+   .pac-matched spans nested inside .pac-item-query. */
+.pac-item > span:not(.pac-item-query) {
   font-size: 1rem !important;
   font-weight: 400 !important;
   color: var(--color-text-dark) !important;
+}
+
+/* Google wraps typed-text matches in .pac-matched; render them like the
+   surrounding text so suggestions look consistent regardless of how much matched. */
+.pac-item .pac-matched {
+  font-size: inherit !important;
+  font-weight: inherit !important;
 }
