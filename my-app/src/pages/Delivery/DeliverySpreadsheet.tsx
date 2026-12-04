@@ -100,6 +100,7 @@ import DietaryRestrictionsLegend from "../../components/DietaryRestrictionsLegen
 import { deliveryDate } from "../../utils/deliveryDate";
 import { normalizeClientDatesForRead } from "../../utils/clientDate";
 import { deliveryEventEmitter } from "../../utils/deliveryEventEmitter";
+import { canChangeNewClientFlags } from "../../utils/newClientWeek";
 import { useNotifications } from "../../components/NotificationProvider";
 import {
   buildGeocodingAddress,
@@ -136,6 +137,9 @@ import {
   EMPTY_MAP_DELIVERY_SELECTION,
   mapDeliverySelectionReducer,
 } from "./utils/mapDeliverySelection";
+
+const DELIVERY_HISTORY_LOAD_WARNING =
+  "Couldn't load delivery history, so new clients may not be flagged on route exports. Reload the page to try again.";
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -1165,6 +1169,9 @@ const DeliverySpreadsheet: React.FC = () => {
           uniqueClientIds.length > 0
             ? await clientService.getClientDeliverySummaries(uniqueClientIds).catch((error) => {
                 console.error("Failed to load delivery summaries for route clients:", error);
+                if (requestId === clientDetailsRequestIdRef.current) {
+                  showWarning(DELIVERY_HISTORY_LOAD_WARNING);
+                }
                 return new Map();
               })
             : new Map();
@@ -1219,7 +1226,32 @@ const DeliverySpreadsheet: React.FC = () => {
         clientDetailsRequestIdRef.current += 1;
       }
     };
-  }, [deliveriesForDate]);
+  }, [deliveriesForDate, showWarning]);
+
+  // Changes on other dates can still move a client's first delivery into or out of the
+  // selected week, so re-read first delivery dates for the clients already loaded.
+  const rawClientDataRef = React.useRef(rawClientData);
+  rawClientDataRef.current = rawClientData;
+  const refreshFirstDeliveryDates = React.useCallback(async () => {
+    const clientIds = rawClientDataRef.current.map((client) => client.id).filter(Boolean);
+    if (clientIds.length === 0) {
+      return;
+    }
+
+    try {
+      const summaries = await clientService.getClientDeliverySummaries(clientIds);
+      setRawClientData((currentClients) =>
+        currentClients.map((client) =>
+          summaries.has(client.id)
+            ? { ...client, firstDeliveryDate: summaries.get(client.id)?.firstDeliveryDate ?? "" }
+            : client
+        )
+      );
+    } catch (error) {
+      console.error("Failed to refresh first delivery dates for route clients:", error);
+      showWarning(DELIVERY_HISTORY_LOAD_WARNING);
+    }
+  }, [showWarning]);
 
   // ProtectedRoute owns the redirect; this only tracks whose saved searches to load.
   React.useEffect(() => {
@@ -1301,6 +1333,10 @@ const DeliverySpreadsheet: React.FC = () => {
       ]);
 
       if (!affectedDateKeys.has(selectedDateKey)) {
+        // Reloading the selected date already re-reads first delivery dates.
+        if (canChangeNewClientFlags(event.impactedDateKeys, selectedDateKey)) {
+          refreshFirstDeliveryDates();
+        }
         return;
       }
 
@@ -1308,7 +1344,13 @@ const DeliverySpreadsheet: React.FC = () => {
       fetchClustersFromToday(selectedDate);
     });
     return unsubscribe;
-  }, [selectedDate, selectedDateKey, fetchDeliveriesForDate, fetchClustersFromToday]);
+  }, [
+    selectedDate,
+    selectedDateKey,
+    fetchDeliveriesForDate,
+    fetchClustersFromToday,
+    refreshFirstDeliveryDates,
+  ]);
 
   // handle search input change
   const handleSearchChange = (event: React.ChangeEvent<HTMLInputElement>) => {

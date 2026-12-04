@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { isNewClientForDeliveryWeek } from "../../utils/newClientWeek";
+import { canChangeNewClientFlags, isNewClientForDeliveryWeek } from "../../utils/newClientWeek";
 
 // 2026-08-16 is a Sunday and 2026-08-22 is a Saturday.
 describe("isNewClientForDeliveryWeek", () => {
@@ -46,5 +46,30 @@ describe("isNewClientForDeliveryWeek", () => {
     // DST ends Sunday 2026-11-01.
     expect(isNewClientForDeliveryWeek("2026-11-01", "2026-11-07")).toBe(true);
     expect(isNewClientForDeliveryWeek("2026-10-31", "2026-11-01")).toBe(false);
+  });
+});
+
+describe("canChangeNewClientFlags", () => {
+  // Route date is Wednesday 2026-08-19; its week ends Saturday 2026-08-22.
+  it("is true for changes on or before the end of the route's week", () => {
+    expect(canChangeNewClientFlags(["2026-08-01"], "2026-08-19")).toBe(true);
+    expect(canChangeNewClientFlags(["2026-08-21"], "2026-08-19")).toBe(true);
+    expect(canChangeNewClientFlags(["2026-08-22"], "2026-08-19")).toBe(true);
+  });
+
+  it("is false when every change is after the route's week", () => {
+    expect(canChangeNewClientFlags(["2026-08-23", "2026-09-02"], "2026-08-19")).toBe(false);
+  });
+
+  it("is true when any one of several changes falls in range", () => {
+    expect(canChangeNewClientFlags(["2026-09-02", "2026-08-18"], "2026-08-19")).toBe(true);
+  });
+
+  it("treats an empty change list as possibly affecting the flags", () => {
+    expect(canChangeNewClientFlags([], "2026-08-19")).toBe(true);
+  });
+
+  it("is false when the route date is missing", () => {
+    expect(canChangeNewClientFlags(["2026-08-19"], "")).toBe(false);
   });
 });

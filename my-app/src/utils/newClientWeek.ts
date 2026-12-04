@@ -22,3 +22,27 @@ export const isNewClientForDeliveryWeek = (
 
   return Boolean(firstDeliveryWeek && firstDeliveryWeek === routeDeliveryWeek);
 };
+
+/**
+ * Whether a delivery change on the given dates can change which clients are new on a
+ * route date. Only events on or before the end of the route's week can move a client's
+ * first delivery into or out of that week. An empty list is treated as "maybe".
+ */
+export const canChangeNewClientFlags = (
+  changedDateKeys: DeliveryDateInput[],
+  routeDeliveryDate: DeliveryDateInput
+): boolean => {
+  const routeDateTime = deliveryDate.tryToDateTime(routeDeliveryDate);
+  if (!routeDateTime) {
+    return false;
+  }
+  if (changedDateKeys.length === 0) {
+    return true;
+  }
+
+  const routeWeekEnd = getSundayWeekStart(routeDateTime).plus({ days: 6 }).toISODate();
+  return changedDateKeys.some((dateKey) => {
+    const changedDate = deliveryDate.tryToISODateString(dateKey);
+    return Boolean(changedDate && routeWeekEnd && changedDate <= routeWeekEnd);
+  });
+};
