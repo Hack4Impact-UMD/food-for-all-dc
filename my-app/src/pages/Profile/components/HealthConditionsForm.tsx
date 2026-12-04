@@ -15,6 +15,9 @@ interface HealthConditionsFormProps {
 const optionsGridStyles = {
   display: "grid",
   gap: 2,
+  // Top-align cells so an expanded "Other" field grows its row downward instead of
+  // stretching the row and re-centering the neighbouring checkboxes.
+  alignItems: "start",
   gridTemplateColumns: {
     xs: "1fr",
     sm: "repeat(2, 1fr)",

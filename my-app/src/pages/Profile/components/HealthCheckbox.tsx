@@ -30,8 +30,7 @@ const checkboxStyles = {
 };
 
 const textFieldStyles = {
-  flexGrow: 1,
-  marginTop: "5%",
+  width: "100%",
   "& .MuiOutlinedInput-root": {
     "&.Mui-focused fieldset": {
       borderColor: "var(--color-primary)",
@@ -62,7 +61,15 @@ const HealthCheckbox: React.FC<HealthCheckboxProps> = ({
       };
   if (name === "other" && showOtherText) {
     return (
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
+          gap: 1,
+          width: "100%",
+        }}
+      >
         <FormControlLabel
           control={
             <Checkbox checked={checked} onChange={onChange} name={name} {...checkboxProps} />
@@ -81,7 +88,15 @@ const HealthCheckbox: React.FC<HealthCheckboxProps> = ({
               sx={textFieldStyles}
             />
           ) : (
-            <Box sx={{ ml: 1, color: "var(--color-black)", fontWeight: 600 }}>
+            <Box
+              sx={{
+                color: "var(--color-black)",
+                fontWeight: 600,
+                textAlign: "left",
+                width: "100%",
+                overflowWrap: "anywhere",
+              }}
+            >
               {otherTextValue || "(No value provided)"}
             </Box>
           )
