@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
 type EventRow = {
   clientId: string;
-  deliveryDate?: string;
+  deliveryDate?: unknown;
   deliveryStatus?: string;
 };
 
@@ -109,10 +109,12 @@ describe("batchGetClientDeliverySummaries", () => {
 
     expect(summaryMap.get("client-1")).toEqual({
       lastDeliveryDate: "2026-01-10",
+      firstDeliveryDate: "2026-01-03",
       missedStrikeCount: 0,
     });
     expect(summaryMap.get("client-2")).toEqual({
       lastDeliveryDate: "2026-02-01",
+      firstDeliveryDate: "2026-01-15",
       missedStrikeCount: 1,
     });
   });
@@ -135,5 +137,47 @@ describe("batchGetClientDeliverySummaries", () => {
 
     expect(summaryMap.get("client-1")?.missedStrikeCount).toBe(2);
     expect(summaryMap.get("client-2")?.missedStrikeCount).toBe(1);
+  });
+
+  // App coverage:
+  // - route exports flag clients during the week of their first delivery
+  // Behavior contract: firstDeliveryDate is the earliest non-missed event date, or "" if none.
+  it("selects the earliest non-missed delivery date per client", async () => {
+    mockGetDocs.mockResolvedValueOnce(
+      makeSnapshot([
+        { clientId: "client-1", deliveryDate: "2026-04-15", deliveryStatus: "Scheduled" },
+        { clientId: "client-1", deliveryDate: "2026-04-08" },
+        { clientId: "client-1", deliveryDate: "2026-04-01", deliveryStatus: "Missed" },
+        { clientId: "client-2", deliveryDate: "2026-04-02", deliveryStatus: "Missed" },
+      ])
+    );
+
+    const summaryMap = await batchGetClientDeliverySummaries(["client-1", "client-2"]);
+
+    expect(summaryMap.get("client-1")?.firstDeliveryDate).toBe("2026-04-08");
+    expect(summaryMap.get("client-2")?.firstDeliveryDate).toBe("");
+  });
+
+  it("reads firstDeliveryDate from Firestore Timestamps as Eastern calendar days", async () => {
+    const { Timestamp } = jest.requireMock("firebase/firestore") as {
+      Timestamp: { fromDate: (date: Date) => unknown };
+    };
+    mockGetDocs.mockResolvedValueOnce(
+      makeSnapshot([
+        // 2026-04-09T02:00Z is still April 8 in New York.
+        {
+          clientId: "client-1",
+          deliveryDate: Timestamp.fromDate(new Date("2026-04-09T02:00:00Z")),
+        },
+        {
+          clientId: "client-1",
+          deliveryDate: Timestamp.fromDate(new Date("2026-04-15T16:00:00Z")),
+        },
+      ])
+    );
+
+    const summaryMap = await batchGetClientDeliverySummaries(["client-1"]);
+
+    expect(summaryMap.get("client-1")?.firstDeliveryDate).toBe("2026-04-08");
   });
 });

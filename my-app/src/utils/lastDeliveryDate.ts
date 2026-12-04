@@ -12,6 +12,8 @@ type EventData = {
 type EventWithDeliveryDate = { deliveryDate: Date | Timestamp | string };
 export type ClientDeliverySummary = {
   lastDeliveryDate: string;
+  // Earliest delivery that was not missed; "" when the client has none.
+  firstDeliveryDate: string;
   missedStrikeCount: number;
 };
 
@@ -173,6 +175,7 @@ export const batchGetClientDeliverySummaries = async (
 
         const summary = result.get(eventData.clientId) ?? {
           lastDeliveryDate: "",
+          firstDeliveryDate: "",
           missedStrikeCount: 0,
         };
 
@@ -187,6 +190,15 @@ export const batchGetClientDeliverySummaries = async (
             deliveryDate.compare(eventDeliveryDate, summary.lastDeliveryDate) > 0)
         ) {
           summary.lastDeliveryDate = eventDeliveryDate;
+        }
+
+        if (
+          eventDeliveryDate &&
+          eventData.deliveryStatus !== "Missed" &&
+          (!summary.firstDeliveryDate ||
+            deliveryDate.compare(eventDeliveryDate, summary.firstDeliveryDate) < 0)
+        ) {
+          summary.firstDeliveryDate = eventDeliveryDate;
         }
 
         result.set(eventData.clientId, summary);

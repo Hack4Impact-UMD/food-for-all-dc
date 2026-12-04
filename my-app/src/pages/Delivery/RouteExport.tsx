@@ -5,6 +5,7 @@ import { RowData } from "./types/deliveryTypes";
 import { getExportConfig } from "../../config/exportConfig";
 import { normalizeCsvRows, sanitizeFilename } from "../../utils/csvExport";
 import { formatAddressWithQuadrant, formatAddressWithQuadrantAndUnit } from "../../utils/addressFormat";
+import { isNewClientForDeliveryWeek } from "../../utils/newClientWeek";
 import {
   ClientOverride,
   normalizeAssignmentValue,
@@ -239,7 +240,7 @@ const formatRouteDietaryColumns = (
   };
 };
 
-export const buildRouteCsvRow = (row: RowData, timeLabel: string) => {
+export const buildRouteCsvRow = (row: RowData, timeLabel: string, deliveryDate: string) => {
   const rowData = row as RowData & {
     quadrant?: string;
     adults?: number;
@@ -268,6 +269,7 @@ export const buildRouteCsvRow = (row: RowData, timeLabel: string) => {
     tefap: row.tefapCertDate || "",
     startDate: row.startDate || row.famStartDate || "",
     time: timeLabel === "Unscheduled" ? "No time assigned" : timeLabel,
+    newClient: isNewClientForDeliveryWeek(row.firstDeliveryDate, deliveryDate) ? "Yes" : "",
   };
 };
 
@@ -470,7 +472,7 @@ export const exportDeliveries = async (
 
       sortRowsForExport(group.rows).forEach((row) => {
         try {
-          csvData.push(buildRouteCsvRow(row, group.timeLabel));
+          csvData.push(buildRouteCsvRow(row, group.timeLabel, deliveryDate));
         } catch (error) {
           skippedRowCount += 1;
           recordSkippedReason(skippedReasonCounts, `invalid row data for route ${group.routeId}`);

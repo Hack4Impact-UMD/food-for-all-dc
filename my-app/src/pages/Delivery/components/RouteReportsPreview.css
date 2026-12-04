@@ -270,6 +270,28 @@
   gap: 12px;
 }
 
+.route-report-delivery-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.route-report-new-client-badge {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 2px solid #17211e;
+  border-radius: 3px;
+  background: #257e68;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.3;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
 .route-report-route-number {
   flex-shrink: 0;
   font-size: 18px;

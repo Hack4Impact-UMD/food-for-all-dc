@@ -17,6 +17,8 @@ export interface RowData {
   gender?: string;
   zipCode?: string;
   streetName?: string;
+  // Earliest non-missed delivery date (ISO), used to flag new clients on route exports.
+  firstDeliveryDate?: string;
   [key: string]: any; // Allow for dynamic property access
 }
 
