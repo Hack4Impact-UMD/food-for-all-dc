@@ -266,7 +266,6 @@ export const buildRouteCsvRow = (row: RowData, timeLabel: string) => {
     dietaryRestrictions: dietaryColumns.dietaryRestrictions,
     dietaryPreferences: dietaryColumns.dietaryPreferences,
     tefap: row.tefapCertDate || "",
-    startDate: row.startDate || row.famStartDate || "",
     time: timeLabel === "Unscheduled" ? "No time assigned" : timeLabel,
   };
 };
