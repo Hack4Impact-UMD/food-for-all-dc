@@ -4,6 +4,7 @@ import PrintIcon from "@mui/icons-material/Print";
 import { Alert, Box, Button, IconButton, Typography } from "@mui/material";
 import { formatAddressWithQuadrantAndUnit } from "../../../utils/addressFormat";
 import { buildHouseholdSnapshot } from "../../../utils/householdSnapshot";
+import { isNewClientForDeliveryWeek } from "../../../utils/newClientWeek";
 import { DriverRouteReport, RouteReportData, RouteReportDelivery } from "../utils/routeReportData";
 import RouteOverviewMap from "./RouteOverviewMap";
 import "./RouteReportsPreview.css";
@@ -86,10 +87,12 @@ const RouteDeliveryCard = ({
   delivery,
   assignedTime,
   routeId,
+  deliveryDate,
 }: {
   delivery: RouteReportDelivery;
   assignedTime: string;
   routeId: string;
+  deliveryDate: string;
 }) => {
   const fullName = `${delivery.firstName || ""} ${delivery.lastName || ""}`.trim();
   const instructions = delivery.deliveryDetails?.deliveryInstructions?.trim();
@@ -99,6 +102,7 @@ const RouteDeliveryCard = ({
     seniors: delivery.seniors,
     children: delivery.children,
   });
+  const isNewClient = isNewClientForDeliveryWeek(delivery.firstDeliveryDate, deliveryDate);
 
   return (
     <article className="route-report-delivery-card">
@@ -106,9 +110,14 @@ const RouteDeliveryCard = ({
         <span className="route-report-checkbox" aria-label="Completion checkbox" />
         <div>
           <div className="route-report-delivery-heading-row">
-            <h2>
-              {fullName || "Client name unavailable"} - {formatTime(assignedTime)}
-            </h2>
+            <div className="route-report-delivery-title">
+              <h2>
+                {fullName || "Client name unavailable"} - {formatTime(assignedTime)}
+              </h2>
+              {isNewClient ? (
+                <span className="route-report-new-client-badge">New Client</span>
+              ) : null}
+            </div>
             <span className="route-report-route-number">Route - {routeId}</span>
           </div>
           <p>{formatDeliveryAddress(delivery) || "Address unavailable"}</p>
@@ -234,6 +243,7 @@ const RouteReport = ({ report }: { report: DriverRouteReport }) => (
           delivery={delivery}
           assignedTime={report.assignedTime}
           routeId={report.routeId}
+          deliveryDate={report.deliveryDate}
         />
       ))}
     </section>

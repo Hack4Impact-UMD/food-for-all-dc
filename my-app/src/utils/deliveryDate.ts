@@ -74,6 +74,10 @@ const toEasternMidday = (input: DeliveryDateInput, fallback: boolean): DateTime 
   return fallback ? defaultMidday() : null;
 };
 
+// Weeks run Sunday through Saturday, matching the Calendar's week view.
+export const getSundayWeekStart = (dateTime: DateTime): DateTime =>
+  dateTime.startOf("day").minus({ days: dateTime.weekday % 7 });
+
 const toIsoDateString = (dateTime: DateTime | null): string | null => dateTime?.toISODate() ?? null;
 
 export const deliveryDate = {

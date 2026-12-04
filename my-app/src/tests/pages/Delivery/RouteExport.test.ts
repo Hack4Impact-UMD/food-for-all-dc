@@ -35,7 +35,7 @@ describe("route spreadsheet export", () => {
       },
     } as RowData;
 
-    const csvRow = buildRouteCsvRow(row, "10:00 AM");
+    const csvRow = buildRouteCsvRow(row, "10:00 AM", "2026-08-19");
 
     expect(Object.keys(csvRow)).toEqual([
       "firstName",
@@ -55,6 +55,7 @@ describe("route spreadsheet export", () => {
       "tefap",
       "startDate",
       "time",
+      "newClient",
     ]);
     expect(csvRow.tefap).toBe("2026-07-01");
     expect(csvRow.startDate).toBe("2020-01-01");
@@ -77,7 +78,28 @@ describe("route spreadsheet export", () => {
       "TEFAP",
       "START DATE",
       "TIME",
+      "NEW CLIENT",
     ]);
+  });
+
+  it("marks clients as new only during the week of their first delivery", () => {
+    const makeRow = (firstDeliveryDate?: string) =>
+      ({
+        id: "client-1",
+        clientid: "client-1",
+        firstName: "Jamie",
+        lastName: "Example",
+        address: "123 Example St",
+        phone: "202-555-0100",
+        firstDeliveryDate,
+        deliveryDetails: { deliveryInstructions: "" },
+      }) as RowData;
+
+    // Route date is Wednesday 2026-08-19; its week runs Sunday 08-16 to Saturday 08-22.
+    expect(buildRouteCsvRow(makeRow("2026-08-19"), "10:00 AM", "2026-08-19").newClient).toBe("Yes");
+    expect(buildRouteCsvRow(makeRow("2026-08-16"), "10:00 AM", "2026-08-19").newClient).toBe("Yes");
+    expect(buildRouteCsvRow(makeRow("2026-08-12"), "10:00 AM", "2026-08-19").newClient).toBe("");
+    expect(buildRouteCsvRow(makeRow(undefined), "10:00 AM", "2026-08-19").newClient).toBe("");
   });
 
   it("formats delivery export headers in uppercase with readable spacing", () => {
