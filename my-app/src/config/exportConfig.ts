@@ -15,7 +15,6 @@ export interface DoorDashConfig {
   defaultCity: string;
   defaultState: string;
   numberOfItems: string;
-  orderVolume: string;
   deliveryWindowHours: number; // Duration of delivery window in hours
   maxInstructionLength: number; // Max characters for delivery instructions
 }
@@ -41,7 +40,6 @@ export const DEFAULT_EXPORT_CONFIG: ExportConfig = {
     defaultCity: "Washington",
     defaultState: "DC",
     numberOfItems: "2",
-    orderVolume: "",
     deliveryWindowHours: 1,
     maxInstructionLength: 250,
   },
