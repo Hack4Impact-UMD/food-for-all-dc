@@ -30,7 +30,6 @@ const checkboxStyles = {
 };
 
 const textFieldStyles = {
-  flexGrow: 1,
   width: "100%",
   "& .MuiOutlinedInput-root": {
     "&.Mui-focused fieldset": {
@@ -100,6 +99,7 @@ const HealthCheckbox: React.FC<HealthCheckboxProps> = ({
                 fontWeight: 600,
                 textAlign: "left",
                 width: "100%",
+                overflowWrap: "anywhere",
               }}
             >
               {otherTextValue || "(No value provided)"}
