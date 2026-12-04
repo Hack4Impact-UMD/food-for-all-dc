@@ -25,7 +25,6 @@ import FieldMapper from "./FieldMapper";
 import { buildFieldsFromInspection } from "./tefapMapping";
 import { metaChipSx, primaryButtonSx, quietButtonSx, secondaryButtonSx } from "./tefapStyles";
 
-const DEFAULT_CERT_MONTHS = 12;
 const STEPS = ["Upload", "Map fields", "Preview & submit"];
 
 const megabytes = (bytes: number): string => `${Math.round((bytes / 1024 / 1024) * 10) / 10}MB`;
@@ -45,7 +44,6 @@ const FormUploadDialog: React.FC<FormUploadDialogProps> = ({ actor, onStepChange
   const [fields, setFields] = useState<TefapFormField[]>([]);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [certMonths, setCertMonths] = useState(String(DEFAULT_CERT_MONTHS));
   const [inspecting, setInspecting] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [step, setStep] = useState(0);
@@ -62,7 +60,6 @@ const FormUploadDialog: React.FC<FormUploadDialogProps> = ({ actor, onStepChange
     setFields([]);
     setName("");
     setDescription("");
-    setCertMonths(String(DEFAULT_CERT_MONTHS));
     setInspecting(false);
     setDragging(false);
     setStep(0);
@@ -167,7 +164,6 @@ const FormUploadDialog: React.FC<FormUploadDialogProps> = ({ actor, onStepChange
           fileName: file.name,
           pageCount: inspection.pageCount,
           fields,
-          certValidityMonths: Number(certMonths) || DEFAULT_CERT_MONTHS,
         },
         actor
       );
@@ -183,7 +179,6 @@ const FormUploadDialog: React.FC<FormUploadDialogProps> = ({ actor, onStepChange
   }, [
     actor,
     bytes,
-    certMonths,
     description,
     fields,
     file,
@@ -373,21 +368,14 @@ const FormUploadDialog: React.FC<FormUploadDialogProps> = ({ actor, onStepChange
       {step === 1 && inspection && bytes && (
         <Box>
           <Stack spacing={2}>
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-              <TextField
-                label="Form name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-                fullWidth
-              />
-              <TextField
-                label="Certification valid for (months)"
-                value={certMonths}
-                onChange={(event) => setCertMonths(event.target.value.replace(/[^0-9]/g, ""))}
-                sx={{ minWidth: 220 }}
-              />
-            </Stack>
+            <TextField
+              label="Form name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+              fullWidth
+              helperText="Certifications made on any TEFAP form are valid through Sept 30, the end of the fiscal year."
+            />
 
             <TextField
               label="Description"

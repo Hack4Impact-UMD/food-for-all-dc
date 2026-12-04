@@ -23,7 +23,6 @@ const mockForm: TefapForm = {
   fileName: "form.pdf",
   fileSize: 1024,
   pageCount: 1,
-  certValidityMonths: 12,
   fields: [
     {
       key: "f1",

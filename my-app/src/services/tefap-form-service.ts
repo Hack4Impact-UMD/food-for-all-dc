@@ -34,8 +34,6 @@ import type { TefapActor, TefapForm, TefapFormField, TefapFormStatus } from "../
 /** Largest template we accept. Blank government forms are well under this. */
 export const MAX_TEMPLATE_BYTES = 15 * 1024 * 1024;
 
-const DEFAULT_CERT_VALIDITY_MONTHS = 12;
-
 const fieldsForStorage = (fields: TefapFormField[]): TefapFormField[] =>
   JSON.parse(JSON.stringify(fields)) as TefapFormField[];
 
@@ -79,7 +77,6 @@ export interface CreateTefapFormInput {
   fileName: string;
   pageCount: number;
   fields: TefapFormField[];
-  certValidityMonths?: number;
   effectiveFrom?: string;
   effectiveTo?: string;
 }
@@ -98,7 +95,6 @@ const mapForm = (id: string, raw: Record<string, unknown>): TefapForm => ({
   pageCount: (raw.pageCount as number) ?? 1,
   effectiveFrom: (raw.effectiveFrom as string) ?? undefined,
   effectiveTo: (raw.effectiveTo as string) ?? undefined,
-  certValidityMonths: (raw.certValidityMonths as number) ?? DEFAULT_CERT_VALIDITY_MONTHS,
   fields: Array.isArray(raw.fields) ? (raw.fields as TefapFormField[]) : [],
   createdAt: toDate(raw.createdAt),
   createdBy: (raw.createdBy as TefapActor) ?? { uid: "", name: "", email: "" },
@@ -201,7 +197,6 @@ class TefapFormService {
       pageCount: input.pageCount,
       effectiveFrom: input.effectiveFrom ?? "",
       effectiveTo: input.effectiveTo ?? "",
-      certValidityMonths: input.certValidityMonths ?? DEFAULT_CERT_VALIDITY_MONTHS,
       fields: fieldsForStorage(input.fields),
       createdAt: serverTimestamp(),
       createdBy: actor,
@@ -271,7 +266,6 @@ class TefapFormService {
       pageCount: existing.pageCount,
       effectiveFrom: existing.effectiveFrom ?? "",
       effectiveTo: existing.effectiveTo ?? "",
-      certValidityMonths: existing.certValidityMonths,
       fields: fieldsForStorage(fields),
       createdAt: serverTimestamp(),
       createdBy: actor,

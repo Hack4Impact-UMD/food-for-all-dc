@@ -25,6 +25,7 @@ import { DayPilot } from "@daypilot/daypilot-lite-react";
 import { validateDeliveryDateRange } from "../../../utils/dateValidation";
 import { clientService } from "../../../services/client-service";
 import { deliveryDate } from "../../../utils/deliveryDate";
+import { isTefapCertValid } from "../../../utils/tefapCert";
 import { DeliveryService } from "../../../services";
 import {
   calculateRecurrenceDates,
@@ -436,6 +437,17 @@ const AddDeliveryDialog: React.FC<AddDeliveryDialogProps> = (props) => {
     }
     if (!selectedClientProfile?.tefapCertDate) {
       setFormError("Cannot schedule a delivery until the TEFAP cert is set for this profile.");
+      return;
+    }
+    if (
+      !isTefapCertValid(
+        selectedClientProfile.tefapCertDate,
+        newDelivery.deliveryDate || deliveryDate.today()
+      )
+    ) {
+      setFormError(
+        "This client's TEFAP cert has expired. Complete the current fiscal year's TEFAP form before scheduling."
+      );
       return;
     }
     if (
