@@ -267,7 +267,6 @@ export const buildRouteCsvRow = (row: RowData, timeLabel: string, deliveryDate: 
     dietaryRestrictions: dietaryColumns.dietaryRestrictions,
     dietaryPreferences: dietaryColumns.dietaryPreferences,
     tefap: row.tefapCertDate || "",
-    startDate: row.startDate || row.famStartDate || "",
     time: timeLabel === "Unscheduled" ? "No time assigned" : timeLabel,
     newClient: isNewClientForDeliveryWeek(row.firstDeliveryDate, deliveryDate) ? "Yes" : "",
   };

@@ -53,12 +53,11 @@ describe("route spreadsheet export", () => {
       "dietaryRestrictions",
       "dietaryPreferences",
       "tefap",
-      "startDate",
       "time",
       "newClient",
     ]);
     expect(csvRow.tefap).toBe("2026-07-01");
-    expect(csvRow.startDate).toBe("2020-01-01");
+    expect(csvRow).not.toHaveProperty("startDate");
 
     expect(Object.keys(formatDeliveryExportHeaders([csvRow])[0])).toEqual([
       "FIRST NAME",
@@ -76,10 +75,10 @@ describe("route spreadsheet export", () => {
       "DIETARY RESTRICTIONS",
       "DIETARY PREFERENCES",
       "TEFAP",
-      "START DATE",
       "TIME",
       "NEW CLIENT",
     ]);
+    expect(Object.keys(formatDeliveryExportHeaders([csvRow])[0])).not.toContain("START DATE");
   });
 
   it("marks clients as new only during the week of their first delivery", () => {
