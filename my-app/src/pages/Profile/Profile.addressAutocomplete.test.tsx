@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import Profile, {
+  extractLeadingHouseNumber,
   isDuplicateClient,
   isDuplicateClientName,
   shouldCheckForDuplicateClient,
@@ -190,6 +191,7 @@ jest.mock("./components/BasicInfoForm", () => ({
     addressInputRef,
     handleCaseWorkerChange,
     errors,
+    addressError,
   }: any) => (
     <div>
       {renderField("firstName")}
@@ -234,6 +236,7 @@ jest.mock("./components/BasicInfoForm", () => ({
         {[clientProfile.phone, clientProfile.alternativePhone].join("|")}
       </output>
       {errors.referralEntity && <div role="alert">{errors.referralEntity}</div>}
+      {addressError && <div data-testid="address-error">{addressError}</div>}
     </div>
   ),
 }));
@@ -1198,5 +1201,94 @@ describe("Profile address autocomplete lifecycle", () => {
 
       expect(screen.getByTestId("address-fields").textContent).toBe(entry.expectedAddress);
     }
+  });
+
+  const streetOnlyPlace = {
+    formatted_address: "Mitchell Street Northeast, Washington, DC 20002, USA",
+    address_components: [
+      {
+        long_name: "Mitchell Street Northeast",
+        short_name: "Mitchell St NE",
+        types: ["route"],
+      },
+      { long_name: "Washington", short_name: "Washington", types: ["locality"] },
+      {
+        long_name: "District of Columbia",
+        short_name: "DC",
+        types: ["administrative_area_level_1"],
+      },
+      { long_name: "20002", short_name: "20002", types: ["postal_code"] },
+    ],
+  } as google.maps.places.PlaceResult;
+
+  it("keeps the typed house number when the selected suggestion has no street_number", async () => {
+    render(
+      <MemoryRouter initialEntries={["/profile/client-1"]}>
+        <Routes>
+          <Route path="/profile/:clientId" element={<Profile />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await screen.findByText("100 Main Street NW");
+    fireEvent.click(screen.getAllByTestId("EditIcon")[0].closest("button")!);
+    const addressInput = await screen.findByRole("textbox", { name: "address" });
+    await waitFor(() => expect(autocompleteInstances).toHaveLength(1));
+
+    fireEvent.change(addressInput, { target: { name: "address", value: "1234 Mitchell" } });
+    autocompleteInstances[0].place = streetOnlyPlace;
+    await act(async () => {
+      await autocompleteInstances[0].placeChanged?.();
+    });
+
+    expect(screen.getByTestId("address-fields").textContent).toBe(
+      "1234 Mitchell Street NE|Washington|DC|20002|NE|2"
+    );
+    expect(screen.queryByTestId("address-error")).toBeNull();
+  });
+
+  it("flags a street-only selection when no house number was typed", async () => {
+    render(
+      <MemoryRouter initialEntries={["/profile/client-1"]}>
+        <Routes>
+          <Route path="/profile/:clientId" element={<Profile />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await screen.findByText("100 Main Street NW");
+    fireEvent.click(screen.getAllByTestId("EditIcon")[0].closest("button")!);
+    const addressInput = await screen.findByRole("textbox", { name: "address" });
+    await waitFor(() => expect(autocompleteInstances).toHaveLength(1));
+
+    fireEvent.change(addressInput, { target: { name: "address", value: "Mitchell" } });
+    autocompleteInstances[0].place = streetOnlyPlace;
+    await act(async () => {
+      await autocompleteInstances[0].placeChanged?.();
+    });
+
+    expect(screen.getByTestId("address-fields").textContent).toBe(
+      "Mitchell Street NE|Washington|DC|20002|NE|2"
+    );
+    expect(screen.getByTestId("address-error").textContent).toMatch(/no house number/i);
+
+    // Typing the number clears the error.
+    fireEvent.change(addressInput, {
+      target: { name: "address", value: "1234 Mitchell Street NE" },
+    });
+    expect(screen.queryByTestId("address-error")).toBeNull();
+  });
+});
+
+describe("extractLeadingHouseNumber", () => {
+  it.each([
+    ["1234 Mitchell", "1234"],
+    ["  1234A Mitchell St", "1234A"],
+    ["12-14 Main St", "12-14"],
+    ["1234", ""],
+    ["Mitchell St", ""],
+    ["", ""],
+  ])("%p -> %p", (input, expected) => {
+    expect(extractLeadingHouseNumber(input)).toBe(expected);
   });
 });

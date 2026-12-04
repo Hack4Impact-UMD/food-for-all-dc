@@ -117,6 +117,13 @@ const extractQuadrantAbbreviation = (value: string): string => {
   return match?.[1]?.toUpperCase() ?? "";
 };
 
+// "1234 Mitchell St" -> "1234"; also handles "1234A" and "12-14". Requires text after
+// the number so a partially typed number alone isn't treated as a house number.
+export const extractLeadingHouseNumber = (value: string): string => {
+  const match = value.match(/^\s*(\d+[A-Za-z]?(?:-\d+[A-Za-z]?)?)\s+\S/);
+  return match?.[1] ?? "";
+};
+
 const getProfilePhoneError = (value: string, required: boolean): string | undefined => {
   const trimmedValue = value.trim();
   if (!trimmedValue) return required ? "Phone is required" : undefined;
@@ -500,7 +507,9 @@ const Profile = () => {
   }, [deliveryClientId]);
 
   const [addressError, setAddressError] = useState<string>("");
-  const [userTypedAddress, setUserTypedAddress] = useState<string>("");
+  // Latest text typed into the address field; read by the Places listener, which is
+  // created once and would otherwise see stale state.
+  const userTypedAddressRef = useRef<string>("");
   const [isAddressValidated, setIsAddressValidated] = useState<boolean>(true);
   const [duplicateClients, setDuplicateClients] = useState<ClientProfile[]>([]);
   const [showDuplicateWarning, setShowDuplicateWarning] = useState(false);
@@ -937,6 +946,7 @@ const Profile = () => {
     handlePrevClientCopying();
 
     if (name === "address") {
+      userTypedAddressRef.current = value;
       if (addressError) {
         setAddressError("");
         setIsAddressValidated(true);
@@ -2592,7 +2602,8 @@ const Profile = () => {
         const place = autocomplete.getPlace();
         if (!place.address_components) return;
         // Extract address components
-        let street = "";
+        let streetNumber = "";
+        let route = "";
         let city = "";
         let state = "";
         let zip = "";
@@ -2600,9 +2611,9 @@ const Profile = () => {
         let unit = "";
         for (const comp of place.address_components) {
           if (comp.types.includes("street_number")) {
-            street = comp.long_name + " " + street;
+            streetNumber = comp.long_name;
           } else if (comp.types.includes("route")) {
-            street += standardizeAddressDirections(comp.long_name);
+            route = standardizeAddressDirections(comp.long_name);
           } else if (comp.types.includes("locality")) {
             city = comp.long_name;
           } else if (comp.types.includes("administrative_area_level_1")) {
@@ -2618,6 +2629,14 @@ const Profile = () => {
             }
           }
         }
+        // Some suggestions (street-level matches, or house numbers Google doesn't know)
+        // come back without a street_number. Keep the number the user typed instead of
+        // silently dropping it.
+        if (!streetNumber) {
+          streetNumber = extractLeadingHouseNumber(userTypedAddressRef.current);
+        }
+        const street = [streetNumber, route].filter(Boolean).join(" ");
+        const isMissingHouseNumber = !streetNumber;
         // If DC, try to extract quadrant from formatted address if not found
         if (!quadrant && place.formatted_address) {
           quadrant = extractQuadrantAbbreviation(place.formatted_address);
@@ -2654,7 +2673,16 @@ const Profile = () => {
           quadrant,
           ward,
         }));
-        setIsAddressValidated(true);
+        userTypedAddressRef.current = street.trim();
+        if (isMissingHouseNumber) {
+          setAddressError(
+            "This suggestion has no house number. Please type the street number before the street name."
+          );
+          setIsAddressValidated(false);
+        } else {
+          setAddressError("");
+          setIsAddressValidated(true);
+        }
       });
 
       return () => {
@@ -2709,7 +2737,7 @@ const Profile = () => {
     // Clear address validation errors
     setAddressError("");
     setIsAddressValidated(true);
-    setUserTypedAddress("");
+    userTypedAddressRef.current = "";
   };
 
   // Function to handle selecting a case worker
