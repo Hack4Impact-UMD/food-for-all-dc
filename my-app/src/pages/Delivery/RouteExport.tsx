@@ -350,7 +350,6 @@ const buildDoorDashCsvRow = (row: RowData, deliveryDate: string, time: string, o
     "Pickup Location Name": config.doorDash.pickupLocationName,
     "Pickup Phone Number": config.organization.phone,
     "Pickup Instructions": config.organization.pickupInstructions,
-    "Order Volume": config.doorDash.orderVolume,
   };
 };
 
