@@ -262,7 +262,11 @@ const CalendarPage: React.FC = React.memo(() => {
         uncachedSummaryIds.forEach((id) => {
           clientDeliverySummaryCacheRef.current.set(
             id,
-            deliverySummaries.get(id) ?? { missedStrikeCount: 0, lastDeliveryDate: "" }
+            deliverySummaries.get(id) ?? {
+              missedStrikeCount: 0,
+              lastDeliveryDate: "",
+              firstDeliveryDate: "",
+            }
           );
         });
       } catch (error) {

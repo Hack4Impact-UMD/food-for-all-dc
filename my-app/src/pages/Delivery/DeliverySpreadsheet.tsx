@@ -1173,6 +1173,7 @@ const DeliverySpreadsheet: React.FC = () => {
           ...client,
           activeStatus: deriveDeliveryClientActiveStatus(client),
           missedStrikeCount: deliverySummaries.get(client.id)?.missedStrikeCount ?? 0,
+          firstDeliveryDate: deliverySummaries.get(client.id)?.firstDeliveryDate ?? "",
         }));
 
         if (requestId !== clientDetailsRequestIdRef.current) {

@@ -34,3 +34,31 @@ describe("deliveryDate.getUTCDateBounds", () => {
     expect(bounds.endExclusive.toISOString()).toBe("2026-11-02T00:00:00.000Z");
   });
 });
+
+describe("deliveryDate.isSameWeek", () => {
+  // 2026-08-23 is a Sunday and 2026-08-29 is a Saturday.
+  it("matches dates in the same Sunday–Saturday week", () => {
+    expect(deliveryDate.isSameWeek("2026-08-23", "2026-08-29")).toBe(true);
+    expect(deliveryDate.isSameWeek("2026-08-29", "2026-08-23")).toBe(true);
+    expect(deliveryDate.isSameWeek("2026-08-27", "2026-08-27")).toBe(true);
+  });
+
+  it("does not match across a week boundary", () => {
+    expect(deliveryDate.isSameWeek("2026-08-22", "2026-08-23")).toBe(false);
+    expect(deliveryDate.isSameWeek("2026-08-29", "2026-08-30")).toBe(false);
+    expect(deliveryDate.isSameWeek("2026-08-20", "2026-08-27")).toBe(false);
+  });
+
+  it("evaluates instants in America/New_York", () => {
+    // 2026-08-30T02:00Z is still Saturday 2026-08-29 in New York.
+    expect(deliveryDate.isSameWeek("2026-08-30T02:00:00Z", "2026-08-24")).toBe(true);
+    expect(deliveryDate.isSameWeek(new Date("2026-08-30T02:00:00Z"), "2026-08-24")).toBe(true);
+  });
+
+  it("returns false when either date is missing or invalid", () => {
+    expect(deliveryDate.isSameWeek(undefined, "2026-08-27")).toBe(false);
+    expect(deliveryDate.isSameWeek("", "2026-08-27")).toBe(false);
+    expect(deliveryDate.isSameWeek("not a date", "2026-08-27")).toBe(false);
+    expect(deliveryDate.isSameWeek("2026-08-27", "")).toBe(false);
+  });
+});

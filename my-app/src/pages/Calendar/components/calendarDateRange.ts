@@ -3,10 +3,7 @@ import { DateTime } from "luxon";
 import { ViewType } from "../../../types/calendar-types";
 import { deliveryDate } from "../../../utils/deliveryDate";
 
-const getSundayWeekStart = (dateTime: DateTime): DateTime => {
-  const weekdayOffset = dateTime.weekday % 7;
-  return dateTime.startOf("day").minus({ days: weekdayOffset });
-};
+const getSundayWeekStart = deliveryDate.getSundayWeekStart;
 
 const getSaturdayWeekEnd = (dateTime: DateTime): DateTime =>
   getSundayWeekStart(dateTime).plus({ days: 6 }).endOf("day");

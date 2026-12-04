@@ -3,6 +3,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import PrintIcon from "@mui/icons-material/Print";
 import { Alert, Box, Button, IconButton, Typography } from "@mui/material";
 import { formatAddressWithQuadrantAndUnit } from "../../../utils/addressFormat";
+import { deliveryDate as deliveryDateUtils } from "../../../utils/deliveryDate";
 import { buildHouseholdSnapshot } from "../../../utils/householdSnapshot";
 import { DriverRouteReport, RouteReportData, RouteReportDelivery } from "../utils/routeReportData";
 import RouteOverviewMap from "./RouteOverviewMap";
@@ -86,10 +87,12 @@ const RouteDeliveryCard = ({
   delivery,
   assignedTime,
   routeId,
+  deliveryDate,
 }: {
   delivery: RouteReportDelivery;
   assignedTime: string;
   routeId: string;
+  deliveryDate: string;
 }) => {
   const fullName = `${delivery.firstName || ""} ${delivery.lastName || ""}`.trim();
   const instructions = delivery.deliveryDetails?.deliveryInstructions?.trim();
@@ -99,6 +102,7 @@ const RouteDeliveryCard = ({
     seniors: delivery.seniors,
     children: delivery.children,
   });
+  const isNewClient = deliveryDateUtils.isSameWeek(delivery.firstDeliveryDate, deliveryDate);
 
   return (
     <article className="route-report-delivery-card">
@@ -111,6 +115,9 @@ const RouteDeliveryCard = ({
             </h2>
             <span className="route-report-route-number">Route - {routeId}</span>
           </div>
+          {isNewClient ? (
+            <p className="route-report-new-client">NEW CLIENT – welcome package</p>
+          ) : null}
           <p>{formatDeliveryAddress(delivery) || "Address unavailable"}</p>
           {cityLine ? <p>{cityLine}</p> : null}
           {delivery.phone?.trim() ? <p>Phone: {delivery.phone.trim()}</p> : null}
@@ -234,6 +241,7 @@ const RouteReport = ({ report }: { report: DriverRouteReport }) => (
           delivery={delivery}
           assignedTime={report.assignedTime}
           routeId={report.routeId}
+          deliveryDate={report.deliveryDate}
         />
       ))}
     </section>

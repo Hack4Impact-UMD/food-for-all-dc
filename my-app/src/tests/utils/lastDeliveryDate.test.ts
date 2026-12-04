@@ -109,10 +109,12 @@ describe("batchGetClientDeliverySummaries", () => {
 
     expect(summaryMap.get("client-1")).toEqual({
       lastDeliveryDate: "2026-01-10",
+      firstDeliveryDate: "2026-01-03",
       missedStrikeCount: 0,
     });
     expect(summaryMap.get("client-2")).toEqual({
       lastDeliveryDate: "2026-02-01",
+      firstDeliveryDate: "2026-01-15",
       missedStrikeCount: 1,
     });
   });
@@ -135,5 +137,27 @@ describe("batchGetClientDeliverySummaries", () => {
 
     expect(summaryMap.get("client-1")?.missedStrikeCount).toBe(2);
     expect(summaryMap.get("client-2")?.missedStrikeCount).toBe(1);
+  });
+
+  // App coverage:
+  // - route exports flag new clients during the week of their first delivery
+  // Behavior contract: firstDeliveryDate is the earliest non-missed event date, scheduled
+  // future events included; clients with only missed events have no first delivery.
+  it("selects the earliest non-missed delivery date per client", async () => {
+    mockGetDocs.mockResolvedValueOnce(
+      makeSnapshot([
+        { clientId: "client-1", deliveryDate: "2026-04-20" },
+        { clientId: "client-1", deliveryDate: "2026-04-06", deliveryStatus: "Missed" },
+        { clientId: "client-1", deliveryDate: "2026-04-13", deliveryStatus: "Delivered" },
+        { clientId: "client-2", deliveryDate: "2026-05-04", deliveryStatus: "Missed" },
+        { clientId: "client-3", deliveryDate: "2099-01-05" },
+      ])
+    );
+
+    const summaryMap = await batchGetClientDeliverySummaries(["client-1", "client-2", "client-3"]);
+
+    expect(summaryMap.get("client-1")?.firstDeliveryDate).toBe("2026-04-13");
+    expect(summaryMap.get("client-2")?.firstDeliveryDate).toBe("");
+    expect(summaryMap.get("client-3")?.firstDeliveryDate).toBe("2099-01-05");
   });
 });

@@ -125,6 +125,20 @@ export const deliveryDate = {
   isSameDay(left: DeliveryDateInput, right: DeliveryDateInput): boolean {
     return deliveryDate.compare(left, right) === 0;
   },
+  // Delivery scheduling (calendar grid, per-weekday daily limits) treats weeks as Sunday–Saturday.
+  getSundayWeekStart(dateTime: DateTime): DateTime {
+    return dateTime.startOf("day").minus({ days: dateTime.weekday % 7 });
+  },
+  // False when either date is missing or invalid.
+  isSameWeek(left: DeliveryDateInput, right: DeliveryDateInput): boolean {
+    const leftDateTime = deliveryDate.tryToDateTime(left);
+    const rightDateTime = deliveryDate.tryToDateTime(right);
+    if (!leftDateTime || !rightDateTime) return false;
+    return (
+      deliveryDate.getSundayWeekStart(leftDateTime).toISODate() ===
+      deliveryDate.getSundayWeekStart(rightDateTime).toISODate()
+    );
+  },
   getDayBounds(input: DeliveryDateInput): { start: DateTime; endExclusive: DateTime } {
     const start = deliveryDate.toDateTime(input).startOf("day");
     return {

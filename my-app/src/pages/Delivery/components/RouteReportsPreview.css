@@ -430,3 +430,12 @@
   margin-top: 6px;
   font-weight: 700;
 }
+
+.route-report-delivery-card .route-report-new-client {
+  display: inline-block;
+  margin: 4px 0;
+  padding: 2px 8px;
+  border: 2px solid #000000;
+  font-weight: 800;
+  text-transform: uppercase;
+}

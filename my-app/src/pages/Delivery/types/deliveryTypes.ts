@@ -17,6 +17,7 @@ export interface RowData {
   gender?: string;
   zipCode?: string;
   streetName?: string;
+  firstDeliveryDate?: string;
   [key: string]: any; // Allow for dynamic property access
 }
 

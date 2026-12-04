@@ -129,4 +129,17 @@ describe("RouteReportsPreview", () => {
     expect(screen.queryByText(/AM AM/)).toBeNull();
     expect(screen.getByText("Tina Baldwin - 9:00 AM")).toBeTruthy();
   });
+
+  it("badges clients whose first delivery is in the report's week", () => {
+    const report = makeReport(3);
+    // Report date 2026-08-22 is a Saturday; its week starts Sunday 2026-08-16.
+    report.deliveries[0].firstDeliveryDate = "2026-08-17";
+    report.deliveries[1].firstDeliveryDate = "2026-08-15";
+
+    render(
+      <RouteReportsPreview reportData={{ reports: [report], issues: [] }} onClose={jest.fn()} />
+    );
+
+    expect(screen.getAllByText("NEW CLIENT – welcome package")).toHaveLength(1);
+  });
 });
