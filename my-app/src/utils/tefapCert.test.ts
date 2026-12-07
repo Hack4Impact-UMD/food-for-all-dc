@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { isTefapCertValid, tefapFiscalYearEnd } from "./tefapCert";
+import { isTefapCertValid, tefapFiscalYearEnd, tefapFormCertExpiry } from "./tefapCert";
 
 describe("tefapFiscalYearEnd", () => {
   it("is Sept 30 of the same year through September", () => {
@@ -41,5 +41,18 @@ describe("ETL-migrated clients", () => {
     expect(isTefapCertValid(ETL_FY26_CERT_DATE, "2026-03-15")).toBe(true);
     expect(isTefapCertValid(ETL_FY26_CERT_DATE, "2026-03-16")).toBe(false);
     expect(isTefapCertValid(ETL_FY26_CERT_DATE, "2026-12-07")).toBe(false);
+  });
+});
+
+describe("tefapFormCertExpiry", () => {
+  it("uses the date set on the form, whatever year it is", () => {
+    expect(tefapFormCertExpiry({ effectiveTo: "2026-09-30" }, "2026-03-01")).toBe("2026-09-30");
+    expect(tefapFormCertExpiry({ effectiveTo: "2030-09-30" }, "2026-03-01")).toBe("2030-09-30");
+  });
+
+  it("falls back to the fiscal year end when the form has no readable date", () => {
+    expect(tefapFormCertExpiry({ effectiveTo: "" }, "2027-09-20")).toBe("2027-09-30");
+    expect(tefapFormCertExpiry({ effectiveTo: "not a date" }, "2027-10-01")).toBe("2028-09-30");
+    expect(tefapFormCertExpiry(undefined, "2027-10-01")).toBe("2028-09-30");
   });
 });

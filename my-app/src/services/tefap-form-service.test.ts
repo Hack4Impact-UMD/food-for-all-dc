@@ -43,6 +43,7 @@ jest.mock("../config/dataSources", () => ({
 }));
 
 jest.mock("firebase/firestore", () => ({
+  Timestamp: class {},
   collection: (..._args: unknown[]) => ({ mocked: "collection" }),
   // doc(collection) mints a new id; doc(db, path, id) addresses an existing one.
   doc: (...args: unknown[]) =>
@@ -178,6 +179,41 @@ describe("createForm", () => {
     expect(written.storagePath).toBe(`tefap-forms/${created.id}/My_Form.pdf`);
     expect(written.version).toBe(1);
     expect(written.status).toBe("active");
+  });
+
+  it("stores the certification expiry date as an ISO date", async () => {
+    await tefapFormService.createForm(
+      {
+        name: "FY28",
+        file: fakeFile(),
+        fileName: "f.pdf",
+        pageCount: 1,
+        fields: [],
+        effectiveTo: "09/30/2028",
+      },
+      actor
+    );
+
+    const written = mockSetDoc.mock.calls[0][1] as Record<string, unknown>;
+    expect(written.effectiveTo).toBe("2028-09-30");
+  });
+
+  it("rejects an unreadable certification expiry date before uploading", async () => {
+    await expect(
+      tefapFormService.createForm(
+        {
+          name: "FY28",
+          file: fakeFile(),
+          fileName: "f.pdf",
+          pageCount: 1,
+          fields: [],
+          effectiveTo: "soon",
+        },
+        actor
+      )
+    ).rejects.toThrow("valid date");
+
+    expect(mockUploadBytes).not.toHaveBeenCalled();
   });
 
   it("omits undefined optional field properties before writing to Firestore", async () => {
@@ -318,6 +354,23 @@ describe("saveFieldMap", () => {
     await expect(tefapFormService.saveFieldMap("gone", [], actor)).rejects.toThrow(
       "That TEFAP form no longer exists."
     );
+  });
+});
+
+describe("setCertExpiry", () => {
+  it("updates the template's expiry in place", async () => {
+    await expect(tefapFormService.setCertExpiry("f1", "2030-09-30", actor)).resolves.toBe(
+      "2030-09-30"
+    );
+
+    const update = mockUpdateDoc.mock.calls[0][1] as Record<string, unknown>;
+    expect(update.effectiveTo).toBe("2030-09-30");
+    expect(update.updatedBy).toEqual(actor);
+  });
+
+  it("rejects an unreadable date without writing", async () => {
+    await expect(tefapFormService.setCertExpiry("f1", "", actor)).rejects.toThrow("valid date");
+    expect(mockUpdateDoc).not.toHaveBeenCalled();
   });
 });
 

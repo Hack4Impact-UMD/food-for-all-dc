@@ -29,6 +29,7 @@ import { retry } from "../utils/retry";
 import { ServiceError, formatServiceError } from "../utils/serviceError";
 import { validateTefapForm } from "../utils/firestoreValidation";
 import { toDateOrNull } from "../utils/dates";
+import { deliveryDate } from "../utils/deliveryDate";
 import type { TefapActor, TefapForm, TefapFormField, TefapFormStatus } from "../types/tefap-types";
 
 /** Largest template we accept. Blank government forms are well under this. */
@@ -82,6 +83,18 @@ export interface CreateTefapFormInput {
 }
 
 const toDate = (value: unknown): Date => toDateOrNull(value) ?? new Date();
+
+/** A certification expiry date as an ISO date, or a ServiceError if unreadable. */
+const normalizeCertExpiry = (value: string): string => {
+  const iso = deliveryDate.tryToISODateString(value);
+  if (!iso) {
+    throw new ServiceError(
+      "Enter a valid date for when certifications on this form expire.",
+      "tefap/invalid-cert-expiry"
+    );
+  }
+  return iso;
+};
 
 const mapForm = (id: string, raw: Record<string, unknown>): TefapForm => ({
   id,
@@ -168,6 +181,7 @@ class TefapFormService {
     if (!input.name.trim()) {
       throw new ServiceError("Give the form a name before saving it.", "tefap/missing-name");
     }
+    const effectiveTo = input.effectiveTo ? normalizeCertExpiry(input.effectiveTo) : "";
     if (input.file.size > MAX_TEMPLATE_BYTES) {
       throw new ServiceError(
         `That PDF is larger than the ${Math.round(MAX_TEMPLATE_BYTES / 1024 / 1024)}MB limit.`,
@@ -196,7 +210,7 @@ class TefapFormService {
       fileSize: input.file.size,
       pageCount: input.pageCount,
       effectiveFrom: input.effectiveFrom ?? "",
-      effectiveTo: input.effectiveTo ?? "",
+      effectiveTo,
       fields: fieldsForStorage(input.fields),
       createdAt: serverTimestamp(),
       createdBy: actor,
@@ -294,6 +308,30 @@ class TefapFormService {
       form: mapForm(versionRef.id, { ...record, createdAt: new Date(), updatedAt: new Date() }),
       createdNewVersion: true,
     };
+  }
+
+  /**
+   * Changes when certifications made on this form expire. Edited in place
+   * rather than versioned: the date only sets the default for clients who
+   * fill the form from now on. Clients already certified keep the expiry
+   * saved on their profile and submission.
+   */
+  public async setCertExpiry(
+    formId: string,
+    effectiveTo: string,
+    actor: TefapActor
+  ): Promise<string> {
+    const iso = normalizeCertExpiry(effectiveTo);
+    try {
+      await updateDoc(doc(this.db, this.formsCollection, formId), {
+        effectiveTo: iso,
+        updatedAt: serverTimestamp(),
+        updatedBy: actor,
+      });
+    } catch (error) {
+      throw formatServiceError(error, "Failed to update when this form's certifications expire.");
+    }
+    return iso;
   }
 
   public async setStatus(

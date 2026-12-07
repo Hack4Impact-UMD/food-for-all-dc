@@ -35,7 +35,7 @@ import {
   defaultCertExpiry,
   tefapSubmissionService,
 } from "../../../services/tefap-submission-service";
-import { isTefapCertValid, TEFAP_CERT_VALIDITY_NOTE } from "../../../utils/tefapCert";
+import { isTefapCertValid } from "../../../utils/tefapCert";
 import { buildInitialValues } from "../../../utils/tefapPrefill";
 import {
   applyExclusivity,
@@ -224,7 +224,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
         setLoading(false);
       }
 
-      setCertExpiresOn(defaultCertExpiry());
+      setCertExpiresOn(defaultCertExpiry(form));
       setIssues([]);
       setStep(1);
     },
@@ -444,6 +444,17 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
                           </Typography>
                         )}
                       </Box>
+                      {form.effectiveTo && (
+                        <Chip
+                          size="small"
+                          label={
+                            isTefapCertValid(form.effectiveTo)
+                              ? `Expires ${deliveryDate.toDisplayString(form.effectiveTo)}`
+                              : `Expired ${deliveryDate.toDisplayString(form.effectiveTo)}`
+                          }
+                          sx={metaChipSx}
+                        />
+                      )}
                     </Stack>
                   </Paper>
                 ))}
@@ -549,7 +560,11 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
                   onChange={(event) => setCertExpiresOn(event.target.value)}
                   disabled={recorded}
                   InputLabelProps={{ shrink: true }}
-                  helperText={TEFAP_CERT_VALIDITY_NOTE}
+                  helperText={
+                    selectedForm.effectiveTo
+                      ? "Defaults to this form's expiry date"
+                      : "Defaults to Sept 30, the end of the fiscal year"
+                  }
                 />
                 <Stack direction="row" spacing={1} alignItems="center">
                   <Chip size="small" label={selectedForm.name} sx={metaChipSx} />

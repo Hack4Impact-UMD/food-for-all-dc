@@ -1,18 +1,15 @@
 // TEFAP certification validity.
 //
-// A TEFAP certification is good for the federal fiscal year it was made in:
-// it lapses on September 30, so every client's certification becomes invalid
-// together on October 1 and must be renewed on the new fiscal year's form.
-// Dates are read in Eastern time, like every other delivery date.
+// Each TEFAP form template carries the date certifications made on it expire
+// (normally Sept 30, the end of the federal fiscal year the form is for), and
+// a client's certification lapses the day after that date. Templates saved
+// before that date was recorded fall back to the end of the current fiscal
+// year. Dates are read in Eastern time, like every other delivery date.
 
 import { deliveryDate, type DeliveryDateInput } from "./deliveryDate";
 
 /** Month (1-based) the federal fiscal year ends in, on the 30th. */
 const FISCAL_YEAR_END_MONTH = 9;
-
-/** Shown wherever staff set or review a certification's expiry. */
-export const TEFAP_CERT_VALIDITY_NOTE =
-  "TEFAP certifications are valid through Sept 30, the end of the fiscal year.";
 
 /**
  * The last day of the fiscal year containing `from`, as an ISO date: Sept 30
@@ -41,4 +38,17 @@ export const isTefapCertValid = (
   if (!expiresOn || !day) return false;
 
   return expiresOn >= day;
+};
+
+/**
+ * When certifications made on a form expire: the template's own expiry date
+ * if it has a readable one, otherwise the end of the fiscal year containing
+ * `from` (today by default).
+ */
+export const tefapFormCertExpiry = (
+  form: { effectiveTo?: string } | null | undefined,
+  from: DeliveryDateInput = deliveryDate.today()
+): string => {
+  const stored = form?.effectiveTo ? deliveryDate.tryToISODateString(form.effectiveTo) : null;
+  return stored ?? tefapFiscalYearEnd(from);
 };

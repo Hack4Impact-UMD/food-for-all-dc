@@ -22,7 +22,7 @@ import { clientService } from "../../services/client-service";
 import { useNotifications } from "../../components/NotificationProvider";
 import { buildInitialValues } from "../../utils/tefapPrefill";
 import FieldMapper from "./FieldMapper";
-import { TEFAP_CERT_VALIDITY_NOTE } from "../../utils/tefapCert";
+import { tefapFiscalYearEnd } from "../../utils/tefapCert";
 import { buildFieldsFromInspection } from "./tefapMapping";
 import { metaChipSx, primaryButtonSx, quietButtonSx, secondaryButtonSx } from "./tefapStyles";
 
@@ -45,6 +45,7 @@ const FormUploadDialog: React.FC<FormUploadDialogProps> = ({ actor, onStepChange
   const [fields, setFields] = useState<TefapFormField[]>([]);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [certExpiresOn, setCertExpiresOn] = useState(() => tefapFiscalYearEnd());
   const [inspecting, setInspecting] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [step, setStep] = useState(0);
@@ -61,6 +62,7 @@ const FormUploadDialog: React.FC<FormUploadDialogProps> = ({ actor, onStepChange
     setFields([]);
     setName("");
     setDescription("");
+    setCertExpiresOn(tefapFiscalYearEnd());
     setInspecting(false);
     setDragging(false);
     setStep(0);
@@ -165,6 +167,7 @@ const FormUploadDialog: React.FC<FormUploadDialogProps> = ({ actor, onStepChange
           fileName: file.name,
           pageCount: inspection.pageCount,
           fields,
+          effectiveTo: certExpiresOn,
         },
         actor
       );
@@ -180,6 +183,7 @@ const FormUploadDialog: React.FC<FormUploadDialogProps> = ({ actor, onStepChange
   }, [
     actor,
     bytes,
+    certExpiresOn,
     description,
     fields,
     file,
@@ -369,14 +373,25 @@ const FormUploadDialog: React.FC<FormUploadDialogProps> = ({ actor, onStepChange
       {step === 1 && inspection && bytes && (
         <Box>
           <Stack spacing={2}>
-            <TextField
-              label="Form name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              required
-              fullWidth
-              helperText={TEFAP_CERT_VALIDITY_NOTE}
-            />
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+              <TextField
+                label="Form name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                required
+                fullWidth
+              />
+              <TextField
+                label="Certifications expire on"
+                type="date"
+                value={certExpiresOn}
+                onChange={(event) => setCertExpiresOn(event.target.value)}
+                required
+                InputLabelProps={{ shrink: true }}
+                sx={{ minWidth: 220 }}
+                helperText="Usually Sept 30 of the form's fiscal year"
+              />
+            </Stack>
 
             <TextField
               label="Description"
@@ -444,7 +459,7 @@ const FormUploadDialog: React.FC<FormUploadDialogProps> = ({ actor, onStepChange
           <Button
             variant="contained"
             onClick={() => void handlePreview()}
-            disabled={!name.trim() || previewing}
+            disabled={!name.trim() || !certExpiresOn || previewing}
             startIcon={previewing ? <CircularProgress size={16} color="inherit" /> : undefined}
             sx={primaryButtonSx}
           >
@@ -466,7 +481,7 @@ const FormUploadDialog: React.FC<FormUploadDialogProps> = ({ actor, onStepChange
             <Button
               variant="contained"
               onClick={() => void handleSave()}
-              disabled={!name.trim() || saving}
+              disabled={!name.trim() || !certExpiresOn || saving}
               startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}
               sx={primaryButtonSx}
             >

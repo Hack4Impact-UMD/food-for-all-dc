@@ -5,6 +5,7 @@ import {
   Button,
   Chip,
   Dialog,
+  DialogActions,
   DialogContent,
   DialogTitle,
   FormControlLabel,
@@ -18,6 +19,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -27,12 +29,14 @@ import UnarchiveIcon from "@mui/icons-material/Unarchive";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import EditIcon from "@mui/icons-material/Edit";
 import CloseIcon from "@mui/icons-material/Close";
+import EventIcon from "@mui/icons-material/Event";
 import type { TefapActor, TefapForm } from "../../types/tefap-types";
 import { tefapFormService } from "../../services/tefap-form-service";
 import { useAuth } from "../../auth/AuthProvider";
 import { useNotifications } from "../../components/NotificationProvider";
 import LoadingIndicator from "../../components/LoadingIndicator/LoadingIndicator";
 import { deliveryDate } from "../../utils/deliveryDate";
+import { isTefapCertValid, tefapFormCertExpiry } from "../../utils/tefapCert";
 import FormUploadDialog from "./FormUploadDialog";
 import FieldMapEditor from "./FieldMapDialog";
 import BulkDownloadDialog from "./BulkDownloadDialog";
@@ -42,6 +46,7 @@ import {
   pageSubtitleSx,
   pageTitleSx,
   primaryButtonSx,
+  quietButtonSx,
   secondaryButtonSx,
   statusChipSx,
 } from "./tefapStyles";
@@ -58,6 +63,9 @@ const TefapFormsPage: React.FC = () => {
   const [previewForm, setPreviewForm] = useState<TefapForm | null>(null);
   const [mappingForm, setMappingForm] = useState<TefapForm | null>(null);
   const [previewUrl, setPreviewUrl] = useState("");
+  const [expiryForm, setExpiryForm] = useState<TefapForm | null>(null);
+  const [expiryDraft, setExpiryDraft] = useState("");
+  const [savingExpiry, setSavingExpiry] = useState(false);
 
   const actor: TefapActor = useMemo(
     () => ({
@@ -114,6 +122,32 @@ const TefapFormsPage: React.FC = () => {
   const handleCloseMapping = useCallback(() => {
     setMappingForm(null);
   }, []);
+
+  const handleOpenExpiry = useCallback((form: TefapForm) => {
+    setExpiryDraft(tefapFormCertExpiry(form));
+    setExpiryForm(form);
+  }, []);
+
+  const handleCloseExpiry = useCallback(() => {
+    if (!savingExpiry) setExpiryForm(null);
+  }, [savingExpiry]);
+
+  const handleSaveExpiry = useCallback(async () => {
+    if (!expiryForm) return;
+    setSavingExpiry(true);
+    try {
+      await tefapFormService.setCertExpiry(expiryForm.id, expiryDraft, actor);
+      showSuccess(
+        `Certifications on "${expiryForm.name}" now expire ${deliveryDate.toDisplayString(expiryDraft)}.`
+      );
+      setExpiryForm(null);
+      await load();
+    } catch (error) {
+      showError(error instanceof Error ? error.message : "Failed to update the expiry date.");
+    } finally {
+      setSavingExpiry(false);
+    }
+  }, [actor, expiryDraft, expiryForm, load, showError, showSuccess]);
 
   const handleStatus = useCallback(
     async (form: TefapForm) => {
@@ -218,6 +252,7 @@ const TefapFormsPage: React.FC = () => {
                     <TableCell align="right">Version</TableCell>
                     <TableCell align="right">Fields</TableCell>
                     <TableCell align="right">Pages</TableCell>
+                    <TableCell>Certs expire</TableCell>
                     <TableCell>Status</TableCell>
                     <TableCell>Updated</TableCell>
                     <TableCell align="right">Actions</TableCell>
@@ -245,6 +280,28 @@ const TefapFormsPage: React.FC = () => {
                       <TableCell align="right">{form.version}</TableCell>
                       <TableCell align="right">{form.fields.length}</TableCell>
                       <TableCell align="right">{form.pageCount}</TableCell>
+                      <TableCell sx={{ whiteSpace: "nowrap" }}>
+                        {form.effectiveTo ? (
+                          <Typography
+                            variant="body2"
+                            sx={{
+                              color: isTefapCertValid(form.effectiveTo)
+                                ? "inherit"
+                                : "var(--color-text-medium-alt)",
+                            }}
+                          >
+                            {deliveryDate.toDisplayString(form.effectiveTo)}
+                            {!isTefapCertValid(form.effectiveTo) && " (passed)"}
+                          </Typography>
+                        ) : (
+                          <Typography
+                            variant="body2"
+                            sx={{ color: "var(--color-text-medium-alt)" }}
+                          >
+                            Not set (Sept 30 of the current fiscal year)
+                          </Typography>
+                        )}
+                      </TableCell>
                       <TableCell>
                         <Chip
                           size="small"
@@ -270,6 +327,15 @@ const TefapFormsPage: React.FC = () => {
                             sx={{ color: "var(--color-primary)" }}
                           >
                             <EditIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                        <Tooltip title="Set when certifications on this form expire">
+                          <IconButton
+                            size="small"
+                            onClick={() => handleOpenExpiry(form)}
+                            sx={{ color: "var(--color-primary)" }}
+                          >
+                            <EventIcon fontSize="small" />
                           </IconButton>
                         </Tooltip>
                         <Tooltip title={form.status === "active" ? "Archive" : "Restore"}>
@@ -300,6 +366,40 @@ const TefapFormsPage: React.FC = () => {
         forms={forms}
         onClose={() => setDownloadOpen(false)}
       />
+
+      <Dialog open={Boolean(expiryForm)} onClose={handleCloseExpiry} maxWidth="xs" fullWidth>
+        <DialogTitle>Certification expiry</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <Typography variant="body2">
+              Clients who complete <strong>{expiryForm?.name}</strong> from now on will be certified
+              through this date. Clients already certified on it keep their current expiry.
+            </Typography>
+            <TextField
+              label="Certifications expire on"
+              type="date"
+              value={expiryDraft}
+              onChange={(event) => setExpiryDraft(event.target.value)}
+              InputLabelProps={{ shrink: true }}
+              helperText="Usually Sept 30 of the form's fiscal year"
+              fullWidth
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={handleCloseExpiry} disabled={savingExpiry} sx={quietButtonSx}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => void handleSaveExpiry()}
+            disabled={!expiryDraft || savingExpiry}
+            sx={primaryButtonSx}
+          >
+            Save
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={Boolean(previewForm)} onClose={handleClosePreview} maxWidth="md" fullWidth>
         <DialogTitle
