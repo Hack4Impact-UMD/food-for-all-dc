@@ -130,14 +130,18 @@ jest.mock("../../hooks/useSavedSearches", () => ({
   }),
 }));
 
-jest.mock("../../components/NotificationProvider", () => ({
-  useNotifications: () => ({
+// One object for every render, like the real provider's memoized callbacks.
+// A fresh object each render re-runs any effect that depends on a notifier,
+// which loops forever once that effect sets state.
+jest.mock("../../components/NotificationProvider", () => {
+  const notifications = {
     showError: (...args: unknown[]) => mockShowError(...args),
     showInfo: (...args: unknown[]) => mockShowInfo(...args),
     showSuccess: (...args: unknown[]) => mockShowSuccess(...args),
     showWarning: (...args: unknown[]) => mockShowWarning(...args),
-  }),
-}));
+  };
+  return { useNotifications: () => notifications };
+});
 
 jest.mock("../../utils/deliveryEventEmitter", () => ({
   deliveryEventEmitter: {
