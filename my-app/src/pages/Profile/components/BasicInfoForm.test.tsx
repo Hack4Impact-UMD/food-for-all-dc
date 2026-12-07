@@ -154,3 +154,29 @@ describe("BasicInfoForm spacing", () => {
     expect(getComputedStyle(dateOfBirthSection).minHeight).toBe("130px");
   });
 });
+
+describe("BasicInfoForm address error", () => {
+  const props = {
+    clientProfile: {} as any,
+    errors: {},
+    renderField: () => null,
+    fieldLabelStyles: {},
+    selectedCaseWorker: null,
+    caseWorkers: [],
+    setShowCaseWorkerModal: () => undefined,
+    handleCaseWorkerChange: () => undefined,
+    addressError: "This suggestion has no house number.",
+  };
+
+  it("shows the address error while editing", () => {
+    render(<BasicInfoForm {...props} isEditing />);
+
+    expect(screen.getByRole("alert").textContent).toBe("This suggestion has no house number.");
+  });
+
+  it("hides the address error when not editing", () => {
+    render(<BasicInfoForm {...props} isEditing={false} />);
+
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
