@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import Profile, {
+  extractLeadingHouseNumber,
   isDuplicateClient,
   isDuplicateClientName,
   shouldCheckForDuplicateClient,
@@ -190,6 +191,7 @@ jest.mock("./components/BasicInfoForm", () => ({
     addressInputRef,
     handleCaseWorkerChange,
     errors,
+    addressError,
   }: any) => (
     <div>
       {renderField("firstName")}
@@ -234,6 +236,7 @@ jest.mock("./components/BasicInfoForm", () => ({
         {[clientProfile.phone, clientProfile.alternativePhone].join("|")}
       </output>
       {errors.referralEntity && <div role="alert">{errors.referralEntity}</div>}
+      {addressError && <div data-testid="address-error">{addressError}</div>}
     </div>
   ),
 }));
@@ -1198,5 +1201,183 @@ describe("Profile address autocomplete lifecycle", () => {
 
       expect(screen.getByTestId("address-fields").textContent).toBe(entry.expectedAddress);
     }
+  });
+
+  const streetOnlyPlace = {
+    formatted_address: "Mitchell Street Northeast, Washington, DC 20002, USA",
+    address_components: [
+      {
+        long_name: "Mitchell Street Northeast",
+        short_name: "Mitchell St NE",
+        types: ["route"],
+      },
+      { long_name: "Washington", short_name: "Washington", types: ["locality"] },
+      {
+        long_name: "District of Columbia",
+        short_name: "DC",
+        types: ["administrative_area_level_1"],
+      },
+      { long_name: "20002", short_name: "20002", types: ["postal_code"] },
+    ],
+  } as google.maps.places.PlaceResult;
+
+  it("keeps the typed house number when the selected suggestion has no street_number", async () => {
+    render(
+      <MemoryRouter initialEntries={["/profile/client-1"]}>
+        <Routes>
+          <Route path="/profile/:clientId" element={<Profile />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await screen.findByText("100 Main Street NW");
+    fireEvent.click(screen.getAllByTestId("EditIcon")[0].closest("button")!);
+    const addressInput = await screen.findByRole("textbox", { name: "address" });
+    await waitFor(() => expect(autocompleteInstances).toHaveLength(1));
+
+    fireEvent.change(addressInput, { target: { name: "address", value: "1234 Mitchell" } });
+    autocompleteInstances[0].place = streetOnlyPlace;
+    await act(async () => {
+      await autocompleteInstances[0].placeChanged?.();
+    });
+
+    expect(screen.getByTestId("address-fields").textContent).toBe(
+      "1234 Mitchell Street NE|Washington|DC|20002|NE|2"
+    );
+    expect(screen.queryByTestId("address-error")).toBeNull();
+  });
+
+  it("flags a street-only selection when no house number was typed", async () => {
+    render(
+      <MemoryRouter initialEntries={["/profile/client-1"]}>
+        <Routes>
+          <Route path="/profile/:clientId" element={<Profile />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await screen.findByText("100 Main Street NW");
+    fireEvent.click(screen.getAllByTestId("EditIcon")[0].closest("button")!);
+    const addressInput = await screen.findByRole("textbox", { name: "address" });
+    await waitFor(() => expect(autocompleteInstances).toHaveLength(1));
+
+    fireEvent.change(addressInput, { target: { name: "address", value: "Mitchell" } });
+    autocompleteInstances[0].place = streetOnlyPlace;
+    await act(async () => {
+      await autocompleteInstances[0].placeChanged?.();
+    });
+
+    expect(screen.getByTestId("address-fields").textContent).toBe(
+      "Mitchell Street NE|Washington|DC|20002|NE|2"
+    );
+    expect(screen.getByTestId("address-error").textContent).toMatch(/no house number/i);
+
+    // Typing the number clears the error.
+    fireEvent.change(addressInput, {
+      target: { name: "address", value: "1234 Mitchell Street NE" },
+    });
+    expect(screen.queryByTestId("address-error")).toBeNull();
+  });
+
+  it("keeps the error until a house number is typed and blocks saving without one", async () => {
+    const alertSpy = jest.spyOn(window, "alert").mockImplementation(() => undefined);
+    render(
+      <MemoryRouter initialEntries={["/profile/client-1"]}>
+        <Routes>
+          <Route path="/profile/:clientId" element={<Profile />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await screen.findByText("100 Main Street NW");
+    fireEvent.click(screen.getAllByTestId("EditIcon")[0].closest("button")!);
+    const addressInput = await screen.findByRole("textbox", { name: "address" });
+    await waitFor(() => expect(autocompleteInstances).toHaveLength(1));
+
+    fireEvent.change(addressInput, { target: { name: "address", value: "Mitchell" } });
+    autocompleteInstances[0].place = streetOnlyPlace;
+    await act(async () => {
+      await autocompleteInstances[0].placeChanged?.();
+    });
+
+    // A keystroke that adds no house number keeps the error.
+    fireEvent.change(addressInput, {
+      target: { name: "address", value: "Mitchell Street NE " },
+    });
+    expect(screen.getByTestId("address-error").textContent).toMatch(/no house number/i);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "save" })[0]);
+
+    await waitFor(() =>
+      expect(alertSpy).toHaveBeenCalledWith(expect.stringMatching(/no house number/i))
+    );
+    expect(mockSetDoc).not.toHaveBeenCalled();
+  });
+
+  it("ignores a selection whose ward lookup finishes after the user typed", async () => {
+    let releaseGeocode: () => void = () => undefined;
+    const geocodeHeld = new Promise<void>((resolve) => {
+      releaseGeocode = resolve;
+    });
+    const baseFetch = global.fetch;
+    let holdNextGeocode = false;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (holdNextGeocode && String(input).includes("geocode-addresses-endpoint")) {
+        holdNextGeocode = false;
+        await geocodeHeld;
+      }
+      return baseFetch(input, init);
+    }) as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={["/profile/client-1"]}>
+        <Routes>
+          <Route path="/profile/:clientId" element={<Profile />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await screen.findByText("100 Main Street NW");
+    fireEvent.click(screen.getAllByTestId("EditIcon")[0].closest("button")!);
+    const addressInput = await screen.findByRole("textbox", { name: "address" });
+    await waitFor(() => expect(autocompleteInstances).toHaveLength(1));
+
+    fireEvent.change(addressInput, { target: { name: "address", value: "Mitchell" } });
+    autocompleteInstances[0].place = streetOnlyPlace;
+    holdNextGeocode = true;
+    let selection: Promise<void> | undefined;
+    act(() => {
+      selection = autocompleteInstances[0].placeChanged?.();
+    });
+
+    // The user types the number while the selection's ward lookup is still running.
+    fireEvent.change(addressInput, {
+      target: { name: "address", value: "1234 Mitchell Street NE" },
+    });
+
+    await act(async () => {
+      releaseGeocode();
+      await selection;
+    });
+
+    expect((addressInput as HTMLInputElement).value).toBe("1234 Mitchell Street NE");
+    expect(screen.queryByTestId("address-error")).toBeNull();
+  });
+});
+
+describe("extractLeadingHouseNumber", () => {
+  it.each([
+    ["1234 Mitchell", "1234"],
+    ["  1234A Mitchell St", "1234A"],
+    ["12-14 Main St", "12-14"],
+    // Known limitation: a bare street number is read as a house number. "14th St NW"
+    // is fine, but "14 St NW" + a "14th Street NW" suggestion saves "14 14th Street NW".
+    ["14 St NW", "14"],
+    ["14th St NW", ""],
+    ["1234", ""],
+    ["Mitchell St", ""],
+    ["", ""],
+  ])("%p -> %p", (input, expected) => {
+    expect(extractLeadingHouseNumber(input)).toBe(expected);
   });
 });

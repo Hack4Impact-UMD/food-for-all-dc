@@ -117,6 +117,16 @@ const extractQuadrantAbbreviation = (value: string): string => {
   return match?.[1]?.toUpperCase() ?? "";
 };
 
+// "1234 Mitchell St" -> "1234"; also handles "1234A" and "12-14". Requires text after
+// the number so a partially typed number alone isn't treated as a house number.
+export const extractLeadingHouseNumber = (value: string): string => {
+  const match = value.match(/^\s*(\d+[A-Za-z]?(?:-\d+[A-Za-z]?)?)\s+\S/);
+  return match?.[1] ?? "";
+};
+
+const MISSING_HOUSE_NUMBER_ERROR =
+  "This suggestion has no house number. Please type the street number before the street name.";
+
 const getProfilePhoneError = (value: string, required: boolean): string | undefined => {
   const trimmedValue = value.trim();
   if (!trimmedValue) return required ? "Phone is required" : undefined;
@@ -500,7 +510,14 @@ const Profile = () => {
   }, [deliveryClientId]);
 
   const [addressError, setAddressError] = useState<string>("");
-  const [userTypedAddress, setUserTypedAddress] = useState<string>("");
+  // Latest text typed into the address field; read by the Places listener, which is
+  // created once and would otherwise see stale state.
+  const userTypedAddressRef = useRef<string>("");
+  // Bumped on every Places selection, so a selection whose ward lookup finishes after a
+  // newer selection doesn't overwrite it.
+  const placeSelectionIdRef = useRef(0);
+  // False while the address came from a suggestion that had no house number and the user
+  // hasn't typed one yet; checked again at save time.
   const [isAddressValidated, setIsAddressValidated] = useState<boolean>(true);
   const [duplicateClients, setDuplicateClients] = useState<ClientProfile[]>([]);
   const [showDuplicateWarning, setShowDuplicateWarning] = useState(false);
@@ -937,9 +954,11 @@ const Profile = () => {
     handlePrevClientCopying();
 
     if (name === "address") {
-      if (addressError) {
-        setAddressError("");
-        setIsAddressValidated(true);
+      userTypedAddressRef.current = value;
+      if (!isAddressValidated) {
+        // Only a house number resolves the error. Clearing it on any keystroke would let
+        // e.g. a trailing space get a numberless address past the save check.
+        setAddressError(extractLeadingHouseNumber(value) ? "" : MISSING_HOUSE_NUMBER_ERROR);
       }
     }
 
@@ -1173,11 +1192,16 @@ const Profile = () => {
     setIsSaving(true);
     const validation = validateProfile();
 
-    // Check for address validation error
-    if (addressError) {
-      alert(
-        "Please fix the address error before saving. Make sure to select a valid address from the Google Places suggestions."
-      );
+    // Check for address validation error. Re-check the house number here too, so no
+    // path that clears addressError can save a numberless address picked from Places.
+    const addressSaveError =
+      addressError ||
+      (!isAddressValidated && !extractLeadingHouseNumber(clientProfile.address)
+        ? MISSING_HOUSE_NUMBER_ERROR
+        : "");
+    if (addressSaveError) {
+      setAddressError(addressSaveError);
+      alert(`Please fix the address before saving: ${addressSaveError}`);
       setIsSaving(false);
       return;
     }
@@ -1515,6 +1539,8 @@ const Profile = () => {
       // setEditMode(false); <-- Removed redundant call
       setShowSavePopup(true);
       setIsEditing(false);
+      setAddressError("");
+      setIsAddressValidated(true);
       setTimeout(() => setShowSavePopup(false), 2000);
     } catch (e) {
       console.error("Error saving document: ", e);
@@ -2591,8 +2617,10 @@ const Profile = () => {
       autocomplete.addListener("place_changed", async () => {
         const place = autocomplete.getPlace();
         if (!place.address_components) return;
+        const selectionId = ++placeSelectionIdRef.current;
         // Extract address components
-        let street = "";
+        let streetNumber = "";
+        let route = "";
         let city = "";
         let state = "";
         let zip = "";
@@ -2600,9 +2628,9 @@ const Profile = () => {
         let unit = "";
         for (const comp of place.address_components) {
           if (comp.types.includes("street_number")) {
-            street = comp.long_name + " " + street;
+            streetNumber = comp.long_name;
           } else if (comp.types.includes("route")) {
-            street += standardizeAddressDirections(comp.long_name);
+            route = standardizeAddressDirections(comp.long_name);
           } else if (comp.types.includes("locality")) {
             city = comp.long_name;
           } else if (comp.types.includes("administrative_area_level_1")) {
@@ -2618,6 +2646,15 @@ const Profile = () => {
             }
           }
         }
+        // Some suggestions (street-level matches, or house numbers Google doesn't know)
+        // come back without a street_number. Keep the number the user typed instead of
+        // silently dropping it.
+        const typedAddress = userTypedAddressRef.current;
+        if (!streetNumber) {
+          streetNumber = extractLeadingHouseNumber(typedAddress);
+        }
+        const street = [streetNumber, route].filter(Boolean).join(" ");
+        const isMissingHouseNumber = !streetNumber;
         // If DC, try to extract quadrant from formatted address if not found
         if (!quadrant && place.formatted_address) {
           quadrant = extractQuadrantAbbreviation(place.formatted_address);
@@ -2643,6 +2680,16 @@ const Profile = () => {
           ward = "";
         }
 
+        // The ward lookup is async. If the user has typed in the field (e.g. the house
+        // number the error asks for) or picked another suggestion meanwhile, this
+        // selection is stale: don't overwrite their input or reset the error.
+        if (
+          selectionId !== placeSelectionIdRef.current ||
+          userTypedAddressRef.current !== typedAddress
+        ) {
+          return;
+        }
+
         // Save only the street address in address field
         setClientProfile((prev) => ({
           ...prev,
@@ -2654,7 +2701,14 @@ const Profile = () => {
           quadrant,
           ward,
         }));
-        setIsAddressValidated(true);
+        userTypedAddressRef.current = street.trim();
+        if (isMissingHouseNumber) {
+          setAddressError(MISSING_HOUSE_NUMBER_ERROR);
+          setIsAddressValidated(false);
+        } else {
+          setAddressError("");
+          setIsAddressValidated(true);
+        }
       });
 
       return () => {
@@ -2709,7 +2763,9 @@ const Profile = () => {
     // Clear address validation errors
     setAddressError("");
     setIsAddressValidated(true);
-    setUserTypedAddress("");
+    userTypedAddressRef.current = "";
+    // Drop any Places selection still waiting on its ward lookup.
+    placeSelectionIdRef.current += 1;
   };
 
   // Function to handle selecting a case worker
