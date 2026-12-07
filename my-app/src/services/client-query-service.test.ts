@@ -294,7 +294,7 @@ describe("client-query-service", () => {
   });
 
   it("combines multiple compatible filters into separate where clauses", () => {
-    const filters = [makeFilter("ward", "==", "Ward 3"), makeFilter("tefapCert", "==", true)];
+    const filters = [makeFilter("ward", "==", "Ward 3"), makeFilter("language", "==", "English")];
     buildFirestoreConstraints("clients", filters);
     expect(mockWhere).toHaveBeenCalledTimes(2);
   });
@@ -305,6 +305,24 @@ describe("client-query-service", () => {
     expect(mockQuery).toHaveBeenCalled();
     const queryArgs = mockQuery.mock.calls[0];
     expect(queryArgs.some((arg: any) => arg?.mocked === "limit")).toBe(false);
+  });
+
+  it("filters TEFAP Certified on the cert date, not the stored flag", async () => {
+    mockGetDocs.mockResolvedValue(
+      createSnapshot([
+        { id: "a", data: () => ({ firstName: "Current", tefapCert: true, tefapCertDate: "2999-09-30" }) },
+        // ETL-migrated client: flag stored true, FY26 cert long since lapsed.
+        { id: "b", data: () => ({ firstName: "Lapsed", tefapCert: true, tefapCertDate: "2026-03-15" }) },
+        { id: "c", data: () => ({ firstName: "None", tefapCert: false }) },
+      ])
+    );
+    expect(buildFirestoreConstraints("clients", [makeFilter("tefapCert", "==", true)])).toEqual([]);
+
+    const certified = await runClientQuery("clients", [makeFilter("tefapCert", "==", true)]);
+    expect(certified.rows.map((row) => row.firstName)).toEqual(["Current"]);
+
+    const uncertified = await runClientQuery("clients", [makeFilter("tefapCert", "==", false)]);
+    expect(uncertified.rows.map((row) => row.firstName)).toEqual(["Lapsed", "None"]);
   });
 
   it("applies the computed activeStatus filter to already-fetched rows", async () => {

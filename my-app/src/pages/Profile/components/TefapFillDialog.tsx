@@ -35,7 +35,7 @@ import {
   defaultCertExpiry,
   tefapSubmissionService,
 } from "../../../services/tefap-submission-service";
-import { isTefapCertValid } from "../../../utils/tefapCert";
+import { isTefapCertValid, TEFAP_CERT_VALIDITY_NOTE } from "../../../utils/tefapCert";
 import { buildInitialValues } from "../../../utils/tefapPrefill";
 import {
   applyExclusivity,
@@ -549,7 +549,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
                   onChange={(event) => setCertExpiresOn(event.target.value)}
                   disabled={recorded}
                   InputLabelProps={{ shrink: true }}
-                  helperText="Valid through Sept 30, the end of the fiscal year"
+                  helperText={TEFAP_CERT_VALIDITY_NOTE}
                 />
                 <Stack direction="row" spacing={1} alignItems="center">
                   <Chip size="small" label={selectedForm.name} sx={metaChipSx} />

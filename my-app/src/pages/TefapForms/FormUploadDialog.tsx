@@ -22,6 +22,7 @@ import { clientService } from "../../services/client-service";
 import { useNotifications } from "../../components/NotificationProvider";
 import { buildInitialValues } from "../../utils/tefapPrefill";
 import FieldMapper from "./FieldMapper";
+import { TEFAP_CERT_VALIDITY_NOTE } from "../../utils/tefapCert";
 import { buildFieldsFromInspection } from "./tefapMapping";
 import { metaChipSx, primaryButtonSx, quietButtonSx, secondaryButtonSx } from "./tefapStyles";
 
@@ -374,7 +375,7 @@ const FormUploadDialog: React.FC<FormUploadDialogProps> = ({ actor, onStepChange
               onChange={(event) => setName(event.target.value)}
               required
               fullWidth
-              helperText="Certifications made on any TEFAP form are valid through Sept 30, the end of the fiscal year."
+              helperText={TEFAP_CERT_VALIDITY_NOTE}
             />
 
             <TextField

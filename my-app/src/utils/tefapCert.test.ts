@@ -29,3 +29,17 @@ describe("isTefapCertValid", () => {
     expect(isTefapCertValid("not a date", "2027-06-01")).toBe(false);
   });
 });
+
+describe("ETL-migrated clients", () => {
+  // ETL/firebase_migration_v2.py stamps every imported client that had TEFAP on
+  // file with TEFAP_FY26_CERT_DATE = 2026-03-15. FY26 ended 2026-09-30, so these
+  // clients are deliberately treated as lapsed and cannot be scheduled until
+  // they are recertified on the current form.
+  const ETL_FY26_CERT_DATE = "2026-03-15";
+
+  it("covers dates up to the ETL default and lapses after it", () => {
+    expect(isTefapCertValid(ETL_FY26_CERT_DATE, "2026-03-15")).toBe(true);
+    expect(isTefapCertValid(ETL_FY26_CERT_DATE, "2026-03-16")).toBe(false);
+    expect(isTefapCertValid(ETL_FY26_CERT_DATE, "2026-12-07")).toBe(false);
+  });
+});

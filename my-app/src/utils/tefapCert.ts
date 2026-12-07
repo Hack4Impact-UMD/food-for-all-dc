@@ -7,9 +7,12 @@
 
 import { deliveryDate, type DeliveryDateInput } from "./deliveryDate";
 
-/** Month (1-based) and day the federal fiscal year ends on. */
+/** Month (1-based) the federal fiscal year ends in, on the 30th. */
 const FISCAL_YEAR_END_MONTH = 9;
-const FISCAL_YEAR_END_DAY = 30;
+
+/** Shown wherever staff set or review a certification's expiry. */
+export const TEFAP_CERT_VALIDITY_NOTE =
+  "TEFAP certifications are valid through Sept 30, the end of the fiscal year.";
 
 /**
  * The last day of the fiscal year containing `from`, as an ISO date: Sept 30
@@ -20,7 +23,7 @@ export const tefapFiscalYearEnd = (from: DeliveryDateInput = deliveryDate.today(
   const day = deliveryDate.toDateTime(from);
   const year = day.month > FISCAL_YEAR_END_MONTH ? day.year + 1 : day.year;
 
-  return `${year}-${String(FISCAL_YEAR_END_MONTH).padStart(2, "0")}-${FISCAL_YEAR_END_DAY}`;
+  return `${year}-09-30`;
 };
 
 /**

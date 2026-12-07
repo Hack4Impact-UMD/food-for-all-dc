@@ -87,6 +87,7 @@ import type { ClientDeliverySummary } from "../../utils/lastDeliveryDate";
 import { formatAddressWithQuadrantAndUnit } from "../../utils/addressFormat";
 import { useTagColors } from "../../context/TagColorContext";
 import { getReadableTagTextColor, getTagColor, TagColorMap } from "../../utils/tagColors";
+import { isTefapCertValid } from "../../utils/tefapCert";
 
 const addablePropertyKeyLabelMap: Record<string, string> = {
   address: "Address",
@@ -613,7 +614,7 @@ const Spreadsheet: React.FC = () => {
               lifeChallenges: client.lifeChallenges || "",
               notes: client.notes || "",
               famStartDate: client.famStartDate || "",
-              tefapCert: Boolean(client.tefapCertDate || client.tefapCert),
+              tefapCert: isTefapCertValid(client.tefapCertDate),
               tefapCertDate: client.tefapCertDate || "",
               dob: client.dob || "",
               ward: client.ward || "",
