@@ -26,6 +26,7 @@ import { retry } from "../utils/retry";
 import { ServiceError, formatServiceError } from "../utils/serviceError";
 import { toDateOrNull } from "../utils/dates";
 import { deliveryDate } from "../utils/deliveryDate";
+import { tefapFormCertExpiry } from "../utils/tefapCert";
 import type { TefapActor, TefapFieldValue, TefapForm, TefapSubmission } from "../types/tefap-types";
 
 export interface CreateTefapSubmissionInput {
@@ -63,15 +64,15 @@ const mapSubmission = (id: string, raw: Record<string, unknown>): TefapSubmissio
 });
 
 /**
- * Default expiry for a certification made today, given a template's validity
- * window. Exported so the fill dialog can show the same date it will save.
+ * Default expiry for a certification made on `form`: the date set on the
+ * template, or for templates without one the end of the fiscal year
+ * containing `from` (today by default). Exported so the fill dialog can show
+ * the same date it will save.
  */
-export const defaultCertExpiry = (certValidityMonths: number, from = new Date()): string => {
-  const expiry = new Date(from.getTime());
-  expiry.setMonth(expiry.getMonth() + certValidityMonths);
-
-  return deliveryDate.toISODateString(expiry);
-};
+export const defaultCertExpiry = (
+  form?: Pick<TefapForm, "effectiveTo"> | null,
+  from: Date = new Date()
+): string => tefapFormCertExpiry(form, from);
 
 /**
  * TEFAP Submission Service - append-only certification records.

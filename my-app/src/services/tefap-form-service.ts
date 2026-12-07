@@ -29,12 +29,11 @@ import { retry } from "../utils/retry";
 import { ServiceError, formatServiceError } from "../utils/serviceError";
 import { validateTefapForm } from "../utils/firestoreValidation";
 import { toDateOrNull } from "../utils/dates";
+import { deliveryDate } from "../utils/deliveryDate";
 import type { TefapActor, TefapForm, TefapFormField, TefapFormStatus } from "../types/tefap-types";
 
 /** Largest template we accept. Blank government forms are well under this. */
 export const MAX_TEMPLATE_BYTES = 15 * 1024 * 1024;
-
-const DEFAULT_CERT_VALIDITY_MONTHS = 12;
 
 const fieldsForStorage = (fields: TefapFormField[]): TefapFormField[] =>
   JSON.parse(JSON.stringify(fields)) as TefapFormField[];
@@ -79,12 +78,23 @@ export interface CreateTefapFormInput {
   fileName: string;
   pageCount: number;
   fields: TefapFormField[];
-  certValidityMonths?: number;
   effectiveFrom?: string;
   effectiveTo?: string;
 }
 
 const toDate = (value: unknown): Date => toDateOrNull(value) ?? new Date();
+
+/** A certification expiry date as an ISO date, or a ServiceError if unreadable. */
+const normalizeCertExpiry = (value: string): string => {
+  const iso = deliveryDate.tryToISODateString(value);
+  if (!iso) {
+    throw new ServiceError(
+      "Enter a valid date for when certifications on this form expire.",
+      "tefap/invalid-cert-expiry"
+    );
+  }
+  return iso;
+};
 
 const mapForm = (id: string, raw: Record<string, unknown>): TefapForm => ({
   id,
@@ -98,7 +108,6 @@ const mapForm = (id: string, raw: Record<string, unknown>): TefapForm => ({
   pageCount: (raw.pageCount as number) ?? 1,
   effectiveFrom: (raw.effectiveFrom as string) ?? undefined,
   effectiveTo: (raw.effectiveTo as string) ?? undefined,
-  certValidityMonths: (raw.certValidityMonths as number) ?? DEFAULT_CERT_VALIDITY_MONTHS,
   fields: Array.isArray(raw.fields) ? (raw.fields as TefapFormField[]) : [],
   createdAt: toDate(raw.createdAt),
   createdBy: (raw.createdBy as TefapActor) ?? { uid: "", name: "", email: "" },
@@ -172,6 +181,7 @@ class TefapFormService {
     if (!input.name.trim()) {
       throw new ServiceError("Give the form a name before saving it.", "tefap/missing-name");
     }
+    const effectiveTo = input.effectiveTo ? normalizeCertExpiry(input.effectiveTo) : "";
     if (input.file.size > MAX_TEMPLATE_BYTES) {
       throw new ServiceError(
         `That PDF is larger than the ${Math.round(MAX_TEMPLATE_BYTES / 1024 / 1024)}MB limit.`,
@@ -200,8 +210,7 @@ class TefapFormService {
       fileSize: input.file.size,
       pageCount: input.pageCount,
       effectiveFrom: input.effectiveFrom ?? "",
-      effectiveTo: input.effectiveTo ?? "",
-      certValidityMonths: input.certValidityMonths ?? DEFAULT_CERT_VALIDITY_MONTHS,
+      effectiveTo,
       fields: fieldsForStorage(input.fields),
       createdAt: serverTimestamp(),
       createdBy: actor,
@@ -271,7 +280,6 @@ class TefapFormService {
       pageCount: existing.pageCount,
       effectiveFrom: existing.effectiveFrom ?? "",
       effectiveTo: existing.effectiveTo ?? "",
-      certValidityMonths: existing.certValidityMonths,
       fields: fieldsForStorage(fields),
       createdAt: serverTimestamp(),
       createdBy: actor,
@@ -300,6 +308,30 @@ class TefapFormService {
       form: mapForm(versionRef.id, { ...record, createdAt: new Date(), updatedAt: new Date() }),
       createdNewVersion: true,
     };
+  }
+
+  /**
+   * Changes when certifications made on this form expire. Edited in place
+   * rather than versioned: the date only sets the default for clients who
+   * fill the form from now on. Clients already certified keep the expiry
+   * saved on their profile and submission.
+   */
+  public async setCertExpiry(
+    formId: string,
+    effectiveTo: string,
+    actor: TefapActor
+  ): Promise<string> {
+    const iso = normalizeCertExpiry(effectiveTo);
+    try {
+      await updateDoc(doc(this.db, this.formsCollection, formId), {
+        effectiveTo: iso,
+        updatedAt: serverTimestamp(),
+        updatedBy: actor,
+      });
+    } catch (error) {
+      throw formatServiceError(error, "Failed to update when this form's certifications expire.");
+    }
+    return iso;
   }
 
   public async setStatus(

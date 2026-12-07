@@ -163,7 +163,9 @@ const CLIENT_FIELDS: QueryFieldDef[] = [
   { field: "alternativePhone", label: "Alternative Phone", type: "text", format: "phone" },
   { field: "deliveryFreq", label: "Delivery Frequency", type: "text" },
   { field: "recurrence", label: "Recurrence", type: "text" },
-  { field: "tefapCert", label: "TEFAP Certified", type: "boolean" },
+  // Computed from tefapCertDate: the stored tefapCert flag is only refreshed when a
+  // profile is saved, so it stays true after the cert lapses on Sept 30.
+  { field: "tefapCert", label: "TEFAP Certified", type: "boolean", computed: true },
   { field: "tags", label: "Tags", type: "textList" },
   { field: "total", label: "Household Size", type: "number" },
   { field: "adults", label: "Adults", type: "number" },

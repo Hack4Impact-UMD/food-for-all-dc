@@ -103,8 +103,6 @@ export interface TefapForm {
   /** ISO date strings bounding when this template should be used. */
   effectiveFrom?: string;
   effectiveTo?: string;
-  /** How long a certification made with this form stays valid. */
-  certValidityMonths: number;
   fields: TefapFormField[];
   createdAt: Date;
   createdBy: TefapActor;

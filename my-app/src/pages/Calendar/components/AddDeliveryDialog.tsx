@@ -25,6 +25,7 @@ import { DayPilot } from "@daypilot/daypilot-lite-react";
 import { validateDeliveryDateRange } from "../../../utils/dateValidation";
 import { clientService } from "../../../services/client-service";
 import { deliveryDate } from "../../../utils/deliveryDate";
+import { isTefapCertValid } from "../../../utils/tefapCert";
 import { DeliveryService } from "../../../services";
 import {
   calculateRecurrenceDates,
@@ -437,6 +438,35 @@ const AddDeliveryDialog: React.FC<AddDeliveryDialogProps> = (props) => {
     if (!selectedClientProfile?.tefapCertDate) {
       setFormError("Cannot schedule a delivery until the TEFAP cert is set for this profile.");
       return;
+    }
+    // Every delivery date in the request has to fall on or before the cert's
+    // expiry, not just the first one: a series can otherwise run past Sept 30.
+    const tefapCertDate = selectedClientProfile.tefapCertDate;
+    const certExpiresOnISO = deliveryDate.tryToISODateString(tefapCertDate);
+    const certExpiryLabel = certExpiresOnISO ? convertToMMDDYYYY(certExpiresOnISO) : "";
+    if (newDelivery.recurrence === "Custom") {
+      // The single date field is hidden for Custom, so its stale value is not checked.
+      if (customDates.some((date) => !isTefapCertValid(tefapCertDate, date))) {
+        setFormError(
+          `This client's TEFAP cert expires ${certExpiryLabel}. Remove the dates after it, or complete the current fiscal year's TEFAP form first.`
+        );
+        return;
+      }
+    } else {
+      if (!isTefapCertValid(tefapCertDate, newDelivery.deliveryDate || deliveryDate.today())) {
+        setFormError(
+          "This client's TEFAP cert has expired. Complete the current fiscal year's TEFAP form before scheduling."
+        );
+        return;
+      }
+      if (
+        newDelivery.recurrence !== "None" &&
+        newDelivery.repeatsEndDate &&
+        !isTefapCertValid(tefapCertDate, newDelivery.repeatsEndDate)
+      ) {
+        setEndDateError(`End date cannot be after the TEFAP cert expiry (${certExpiryLabel}).`);
+        return;
+      }
     }
     if (
       newDelivery.recurrence !== "None" &&

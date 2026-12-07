@@ -13,6 +13,7 @@ import { ServiceError, formatServiceError } from "../utils/serviceError";
 import { COLLECTIONS, CollectionKey, getFieldDef, QueryFilter } from "../types/query-tool-types";
 import { mapClientDocToSpreadsheetBaseRow } from "./client-service";
 import { deliveryDate } from "../utils/deliveryDate";
+import { isTefapCertValid } from "../utils/tefapCert";
 import { formatDateMask, normalizeAssignedTime, normalizePhoneNumber } from "../utils/queryToolFormatting";
 
 export interface ClientQueryResult {
@@ -230,6 +231,11 @@ const matchesComputedFilter = (
     const expected = filter.value === true || filter.value === "true";
     return Boolean(row.activeStatus) === expected;
   }
+  if (filter.field === "tefapCert") {
+    const expected = filter.value === true || filter.value === "true";
+    const matches = Boolean(row.tefapCert) === expected;
+    return filter.operator === "!=" ? !matches : matches;
+  }
   if (filter.field === "deliveryStatus") {
     const actual = row.deliveryStatus === "Missed" ? "Missed" : "Scheduled";
     const expected = Array.isArray(filter.value)
@@ -373,6 +379,7 @@ const mapRawDocToRow = (collectionKey: CollectionKey, id: string, raw: any): Row
   if (collectionKey === "clients") {
     return {
       ...mapClientDocToSpreadsheetBaseRow(id, raw),
+      tefapCert: isTefapCertValid(raw.tefapCertDate),
       city: raw.city ?? "",
       state: raw.state ?? "",
       quadrant: raw.quadrant ?? "",

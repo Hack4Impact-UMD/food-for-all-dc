@@ -63,12 +63,27 @@ beforeEach(() => {
 });
 
 describe("defaultCertExpiry", () => {
-  it("adds the template's validity window to the submission date", () => {
-    expect(defaultCertExpiry(12, new Date("2026-03-15T12:00:00Z"))).toBe("2027-03-15");
+  it("uses the expiry date set on the template", () => {
+    const form = { effectiveTo: "2030-09-30" };
+    expect(defaultCertExpiry(form, new Date("2026-03-15T12:00:00Z"))).toBe("2030-09-30");
   });
 
-  it("supports windows shorter than a year", () => {
-    expect(defaultCertExpiry(6, new Date("2026-01-31T12:00:00Z"))).toBe("2026-07-31");
+  it("does not cut a September renewal short when the template has its date", () => {
+    // A FY28 form filled before Oct 1 2027 still runs through FY28.
+    const form = { effectiveTo: "2028-09-30" };
+    expect(defaultCertExpiry(form, new Date("2027-09-20T12:00:00Z"))).toBe("2028-09-30");
+  });
+
+  it("falls back to Sept 30 of the same year for January through September", () => {
+    expect(defaultCertExpiry(undefined, new Date("2026-03-15T12:00:00Z"))).toBe("2026-09-30");
+    expect(defaultCertExpiry({ effectiveTo: "" }, new Date("2027-09-30T12:00:00Z"))).toBe(
+      "2027-09-30"
+    );
+  });
+
+  it("falls back to Sept 30 of the next year from October 1 on", () => {
+    expect(defaultCertExpiry(null, new Date("2026-10-01T12:00:00Z"))).toBe("2027-09-30");
+    expect(defaultCertExpiry(undefined, new Date("2026-12-31T12:00:00Z"))).toBe("2027-09-30");
   });
 });
 

@@ -3,6 +3,7 @@ import EditIcon from "@mui/icons-material/Edit";
 import SaveIcon from "@mui/icons-material/Save";
 import { CalendarUtils, Time, TimeUtils } from "../../utils/timeUtils";
 import { deliveryEventEmitter } from "../../utils/deliveryEventEmitter";
+import { isTefapCertValid } from "../../utils/tefapCert";
 import {
   Autocomplete,
   Box,
@@ -1181,7 +1182,7 @@ const Profile = () => {
   const handleTefapCertUpdated = (certExpiresOn: string) => {
     setClientProfile((prev) => ({
       ...prev,
-      tefapCert: Boolean(certExpiresOn),
+      tefapCert: isTefapCertValid(certExpiresOn),
       tefapCertDate: certExpiresOn,
     }));
     void refresh();
@@ -1366,7 +1367,7 @@ const Profile = () => {
         ...buildClientAuditMetadata(user, name),
         // Example: convert specific date fields
         dob: convertDateForSave(cleanedProfile.dob),
-        tefapCert: Boolean(normalizedTefapCertDate.trim()),
+        tefapCert: isTefapCertValid(normalizedTefapCertDate),
         tefapCertDate: normalizedTefapCertDate,
         phone: normalizedPhone,
         alternativePhone: normalizedAlternativePhone,

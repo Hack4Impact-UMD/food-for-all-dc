@@ -35,6 +35,7 @@ import {
   defaultCertExpiry,
   tefapSubmissionService,
 } from "../../../services/tefap-submission-service";
+import { isTefapCertValid } from "../../../utils/tefapCert";
 import { buildInitialValues } from "../../../utils/tefapPrefill";
 import {
   applyExclusivity,
@@ -223,7 +224,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
         setLoading(false);
       }
 
-      setCertExpiresOn(defaultCertExpiry(form.certValidityMonths));
+      setCertExpiresOn(defaultCertExpiry(form));
       setIssues([]);
       setStep(1);
     },
@@ -316,7 +317,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
       try {
         const { clientService } = await import("../../../services/client-service");
         await clientService.updateClient(clientId, {
-          tefapCert: Boolean(certExpiresOn),
+          tefapCert: isTefapCertValid(certExpiresOn),
           tefapCertDate: certExpiresOn,
         });
       } catch (error) {
@@ -443,11 +444,17 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
                           </Typography>
                         )}
                       </Box>
-                      <Chip
-                        size="small"
-                        label={`Valid ${form.certValidityMonths} mo`}
-                        sx={metaChipSx}
-                      />
+                      {form.effectiveTo && (
+                        <Chip
+                          size="small"
+                          label={
+                            isTefapCertValid(form.effectiveTo)
+                              ? `Expires ${deliveryDate.toDisplayString(form.effectiveTo)}`
+                              : `Expired ${deliveryDate.toDisplayString(form.effectiveTo)}`
+                          }
+                          sx={metaChipSx}
+                        />
+                      )}
                     </Stack>
                   </Paper>
                 ))}
@@ -553,7 +560,11 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
                   onChange={(event) => setCertExpiresOn(event.target.value)}
                   disabled={recorded}
                   InputLabelProps={{ shrink: true }}
-                  helperText={`Suggested: ${selectedForm.certValidityMonths} mo`}
+                  helperText={
+                    selectedForm.effectiveTo
+                      ? "Defaults to this form's expiry date"
+                      : "Defaults to Sept 30, the end of the fiscal year"
+                  }
                 />
                 <Stack direction="row" spacing={1} alignItems="center">
                   <Chip size="small" label={selectedForm.name} sx={metaChipSx} />
