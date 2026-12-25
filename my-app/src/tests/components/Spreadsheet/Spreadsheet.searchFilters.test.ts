@@ -1,14 +1,32 @@
 import fs from "fs";
 import path from "path";
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it, jest } from "@jest/globals";
+import { requestCompleteSort } from "../../../components/Spreadsheet/sortPagination";
 
 describe("Spreadsheet search filter regression guards", () => {
   const sourcePath = path.resolve(__dirname, "../../../components/Spreadsheet/Spreadsheet.tsx");
   const source = fs.readFileSync(sourcePath, "utf8");
 
   it("loads remaining pages before applying a user sort", () => {
-    expect(source).toContain("if (hasMore && !loadingMore) {");
-    expect(source).toContain("void loadAllRemaining();");
+    const loadAllRemaining = jest.fn(() => Promise.resolve());
+    const pendingRef = { current: false };
+
+    requestCompleteSort(true, false, loadAllRemaining, pendingRef);
+
+    expect(loadAllRemaining).toHaveBeenCalledTimes(1);
+  });
+
+  it("queues a complete sort load while a page is loading", () => {
+    const loadAllRemaining = jest.fn(() => Promise.resolve());
+    const pendingRef = { current: false };
+
+    requestCompleteSort(true, true, loadAllRemaining, pendingRef);
+    expect(loadAllRemaining).not.toHaveBeenCalled();
+    expect(pendingRef.current).toBe(true);
+
+    requestCompleteSort(true, false, loadAllRemaining, pendingRef);
+    expect(loadAllRemaining).toHaveBeenCalledTimes(1);
+    expect(pendingRef.current).toBe(false);
   });
 
   it("supports multi-value key:value filters for the Clients page search", () => {

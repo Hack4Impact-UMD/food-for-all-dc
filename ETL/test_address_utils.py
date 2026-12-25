@@ -44,3 +44,4 @@ class GeocodingAddressTests(TestCase):
     def test_distinguishes_street_addresses_from_status_text(self) -> None:
         self.assertTrue(is_street_style_address("201 I Street SW"))
         self.assertFalse(is_street_style_address("Moved out of the District"))
+        self.assertFalse(is_street_style_address("Moved 3/2026"))

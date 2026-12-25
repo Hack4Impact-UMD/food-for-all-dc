@@ -28,14 +28,9 @@ import os
 import logging
 from typing import List
 
-import firebase_admin
-from firebase_admin import credentials, firestore
+from firebase_admin import firestore
+from etl_config import initialize_firebase
 
-
-SERVICE_ACCOUNT_PATH = os.path.join(
-    "ETL", "food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json"
-)
-PROJECT_ID = "food-for-all-dc-caf23"
 TEMP_REFERRAL_COLLECTION = "temp-referral"
 
 
@@ -98,10 +93,7 @@ ORG_KEYWORDS: List[str] = [
 
 
 def _init_firestore() -> firestore.Client:
-    if not firebase_admin._apps:
-        cred = credentials.Certificate(SERVICE_ACCOUNT_PATH)
-        firebase_admin.initialize_app(cred, {"projectId": PROJECT_ID})
-    return firestore.client()
+    return initialize_firebase()
 
 
 def _is_org_like(value: str) -> bool:

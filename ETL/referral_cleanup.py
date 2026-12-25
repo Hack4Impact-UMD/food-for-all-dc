@@ -27,14 +27,10 @@ Use with care: this mutates production Firestore data.
 import os
 from typing import List
 
-import firebase_admin
-from firebase_admin import credentials, firestore
+from firebase_admin import firestore
+from etl_config import initialize_firebase
 
 # Constants aligned with firebase_migration_v2.py and dataSources.config.json
-SERVICE_ACCOUNT_PATH = os.path.join(
-    "ETL", "food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json"
-)
-PROJECT_ID = "food-for-all-dc-caf23"
 CLIENTS_COLLECTION = "client-profile2"
 REFERRAL_COLLECTION = "referral"
 
@@ -57,11 +53,7 @@ def _client_audit_fields():
 def _init_firestore() -> firestore.Client:
     """Initialize Firebase Admin SDK and return a Firestore client."""
 
-    if not firebase_admin._apps:
-        cred = credentials.Certificate(SERVICE_ACCOUNT_PATH)
-        firebase_admin.initialize_app(cred, {"projectId": PROJECT_ID})
-
-    return firestore.client()
+    return initialize_firebase()
 
 
 def _chunk_list(values: List[str], size: int) -> List[List[str]]:

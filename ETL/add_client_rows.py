@@ -12,15 +12,11 @@ import re
 from pathlib import Path
 from typing import Iterable
 
-import firebase_admin
 import pandas as pd
-from firebase_admin import credentials, firestore
+from firebase_admin import firestore
+from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
 
 
-SERVICE_ACCOUNT_PATH = os.path.join(
-    "ETL", "food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json"
-)
-PROJECT_ID = "food-for-all-dc-caf23"
 DEFAULT_WORKBOOK = os.path.join("ETL", "FFA_CLIENT_DATABASE_DEC2026.xlsx")
 DEFAULT_SHEET = "Current Deliveries"
 PRODUCTION_CLIENTS_COLLECTION = "client-profile2"
@@ -183,12 +179,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    if not firebase_admin._apps:
-        firebase_admin.initialize_app(
-            credentials.Certificate(SERVICE_ACCOUNT_PATH),
-            {"projectId": PROJECT_ID},
-        )
-    db = firestore.client()
+    print(f"Target Firebase project: {PROJECT_ID}")
+    db = initialize_firebase()
 
     client_ids = [record["ID"] for record in records]
     existing_ids = find_existing_client_ids(db, client_ids)

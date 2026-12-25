@@ -14,10 +14,11 @@ import requests
 from firebase_admin import credentials, firestore
 
 from address_utils import build_dc_geocoding_address, is_street_style_address
+from etl_config import SERVICE_ACCOUNT_PATH, initialize_firebase
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CREDENTIALS = ROOT / "ETL" / "food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json"
+DEFAULT_CREDENTIALS = Path(SERVICE_ACCOUNT_PATH) if SERVICE_ACCOUNT_PATH else None
 DEFAULT_ENV_FILE = ROOT / "my-app" / ".env"
 GEOCODING_URL = "https://maps.googleapis.com/maps/api/geocode/json"
 CSV_FIELDNAMES = [
@@ -194,8 +195,11 @@ def main() -> None:
         raise RuntimeError("Google Maps API key is not configured.")
 
     if not firebase_admin._apps:
-        firebase_admin.initialize_app(credentials.Certificate(str(args.credentials)))
-    database = firestore.client()
+        if args.credentials:
+            firebase_admin.initialize_app(credentials.Certificate(str(args.credentials)))
+        else:
+            database = initialize_firebase()
+    database = firestore.client() if firebase_admin._apps else database
     profiles = list(database.collection(args.collection).stream())
     cache = load_geocode_cache(args.seed_report)
     api_request_count = 0

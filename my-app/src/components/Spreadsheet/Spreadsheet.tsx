@@ -87,6 +87,7 @@ import type { ClientDeliverySummary } from "../../utils/lastDeliveryDate";
 import { formatAddressWithQuadrantAndUnit } from "../../utils/addressFormat";
 import { useTagColors } from "../../context/TagColorContext";
 import { getReadableTagTextColor, getTagColor, TagColorMap } from "../../utils/tagColors";
+import { requestCompleteSort } from "./sortPagination";
 import { isTefapCertValid } from "../../utils/tefapCert";
 
 const addablePropertyKeyLabelMap: Record<string, string> = {
@@ -422,11 +423,15 @@ const Spreadsheet: React.FC = () => {
   const virtuosoRef = React.useRef<any>(null);
   const { clients, loading, loadingMore, hasMore, error, refresh, loadMore, loadAllRemaining } =
     useClientData();
+  const pendingSortLoadAllRef = React.useRef(false);
   // Sorting only the initially loaded page produces misleading global ordering.
   const handleSort = (key: string) => {
-    if (hasMore && !loadingMore) {
-      void loadAllRemaining();
-    }
+    requestCompleteSort(
+      hasMore,
+      loading || loadingMore,
+      loadAllRemaining,
+      pendingSortLoadAllRef
+    );
     setSortConfig((prev) => {
       if (prev.key === key) {
         if (prev.direction === "asc") return { key, direction: "desc" };
@@ -435,6 +440,17 @@ const Spreadsheet: React.FC = () => {
       return { key, direction: "asc" };
     });
   };
+  React.useEffect(() => {
+    if (!pendingSortLoadAllRef.current) return;
+    if (!hasMore) {
+      pendingSortLoadAllRef.current = false;
+      return;
+    }
+    if (!loading && !loadingMore) {
+      pendingSortLoadAllRef.current = false;
+      void loadAllRemaining();
+    }
+  }, [hasMore, loading, loadingMore, loadAllRemaining]);
   const { showError, showSuccess, showWarning } = useNotifications();
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");

@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 import requests
 import re
+import math
 from threading import Lock
 # For spreadsheet ZIP fallback
 import pandas as pd
@@ -24,6 +25,7 @@ from address_utils import (
 	canonicalize_dc_street_address,
 	is_street_style_address,
 )
+from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
 from client_dates import EASTERN, normalize_client_dates, to_calendar_date
 
 # Load environment variables from my-app/.env
@@ -38,8 +40,7 @@ else:
 # pip install firebase-admin python-dateutil requests python-dotenv
 
 
-import firebase_admin
-from firebase_admin import credentials, firestore
+from firebase_admin import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 # Global counters for warnings/errors during a migration run
@@ -50,9 +51,10 @@ GEOCODING_RECOVERED_AFTER_RETRY = 0
 GEOCODING_FAILED_AFTER_RETRIES = 0
 CLIENT_DATABASE_FILE_PATH = os.path.join("ETL", "FFA_CLIENT_DATABASE_DEC2026.xlsx")
 CLIENT_DATABASE_SHEET_NAME = "Current Deliveries"
-NON_CLIENT_ROW_START = 3343
-NON_CLIENT_ROW_END = 3350
-SATURDAY_DELIVERY_ROW_START = 3351
+SATURDAY_SECTION_MARKER = "SATURDAY CLIENTS BELOW HERE"
+SATURDAY_DELIVERY_ROW_START: Optional[int] = None
+_WORKBOOK_YEAR = re.search(r"DEC(\d{4})", os.path.basename(CLIENT_DATABASE_FILE_PATH), re.IGNORECASE)
+CLIENT_DEFAULT_END_DATE = date(int(_WORKBOOK_YEAR.group(1)) + 1, 12, 31) if _WORKBOOK_YEAR else date.today()
 DC_WARD_SERVICE_URL = "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Administrative_Other_Boundaries_WebMercator/MapServer/53/query"
 
 
@@ -61,16 +63,21 @@ def normalize_ward_value(value: Any) -> str:
 	return match.group(1) if match else ""
 
 
-def is_saturday_delivery_row(excel_row_num: Any) -> bool:
+def is_saturday_delivery_row(record_or_row: Any) -> bool:
 	"""Return whether an Excel row belongs to the Saturday delivery section."""
+	if isinstance(record_or_row, dict):
+		return bool(record_or_row.get("_is_saturday_delivery"))
+	if SATURDAY_DELIVERY_ROW_START is None:
+		return False
 	try:
-		return int(float(excel_row_num)) >= SATURDAY_DELIVERY_ROW_START
+		return int(float(record_or_row)) >= SATURDAY_DELIVERY_ROW_START
 	except (TypeError, ValueError):
 		return False
 
 
 def normalize_client_database_dataframe(df: pd.DataFrame) -> pd.DataFrame:
 	"""Normalize workbook headers so both workbook versions load consistently."""
+	global SATURDAY_DELIVERY_ROW_START
 	df = df.copy()
 	rename_map = {}
 	for column_name in df.columns:
@@ -85,30 +92,66 @@ def normalize_client_database_dataframe(df: pd.DataFrame) -> pd.DataFrame:
 			rename_map[column_name] = "Quadrant_database"
 		elif normalized in {"end date", "enddate"}:
 			rename_map[column_name] = "EndDate"
-		elif normalized in {
-			"tefap fy25",
-			"tefap fy26",
-			"tefap fy27",
-			"tefap_fy25",
-			"tefap_fy26",
-			"tefap_fy27",
-		}:
-			rename_map[column_name] = "TEFAP_FY25"
+		elif normalized in {"tefap fy27", "tefap_fy27"}:
+			rename_map[column_name] = "TEFAP_FY27"
 	if rename_map:
 		df = df.rename(columns=rename_map)
 	df = df.loc[:, ~df.columns.duplicated()]
 	if "_excel_row_num" not in df.columns:
 		df["_excel_row_num"] = df.index + 2
 	excel_row_nums = pd.to_numeric(df["_excel_row_num"], errors="coerce")
-	ignored_rows = excel_row_nums.between(NON_CLIENT_ROW_START, NON_CLIENT_ROW_END)
-	return df.loc[~ignored_rows]
+	id_values = df.get("ID", pd.Series("", index=df.index)).astype(str).str.strip()
+	marker_indexes = list(df.index[id_values.str.upper() == SATURDAY_SECTION_MARKER])
+	if len(marker_indexes) != 1:
+		raise ValueError(
+			f"Expected exactly one '{SATURDAY_SECTION_MARKER}' section marker; "
+			f"found {len(marker_indexes)}."
+		)
+	marker_index = marker_indexes[0]
+	before_marker = df.loc[df.index < marker_index]
+	first_names = (
+		before_marker["FIRST"].astype(str).str.strip()
+		if "FIRST" in before_marker.columns
+		else pd.Series("", index=before_marker.index)
+	)
+	first_names_database = (
+		before_marker["FIRST_database"].astype(str).str.strip()
+		if "FIRST_database" in before_marker.columns
+		else pd.Series("", index=before_marker.index)
+	)
+	valid_weekday_rows = before_marker[
+		before_marker["ID"].astype(str).str.strip().ne("")
+		& (first_names.ne("") | first_names_database.ne(""))
+	]
+	if valid_weekday_rows.empty:
+		raise ValueError("Could not locate the last weekday client before the Saturday marker.")
+	last_weekday_index = valid_weekday_rows.index[-1]
+	after_marker = df.loc[df.index > marker_index].head(10)
+	header_indexes = [
+		index
+		for index, row in after_marker.iterrows()
+		if str(row.get("ID", "")).strip().lower() == "client_id"
+		and str(row.get("FIRST", "")).strip().lower() == "firstname"
+	]
+	if len(header_indexes) != 1:
+		raise ValueError("Saturday section marker is not followed by the expected client header.")
+	header_index = header_indexes[0]
+	saturday_start_row = int(excel_row_nums.loc[header_index]) + 1
+	SATURDAY_DELIVERY_ROW_START = saturday_start_row
+	df["_is_saturday_delivery"] = excel_row_nums >= saturday_start_row
+	return df.loc[
+		(df.index <= last_weekday_index)
+		| (excel_row_nums >= saturday_start_row)
+	].copy()
 
 
-TEFAP_FY27_CERT_DATE = date(2027, 3, 15)
+TEFAP_FY27_CERT_DATE = date(2027, 9, 30)
 
 
 def normalize_tefap_cert_value(value):
 	"""Convert TEFAP source values to a boolean for tags and legacy compatibility."""
+	if pd.isna(value):
+		return False
 	if isinstance(value, bool):
 		return value
 	if value is None:
@@ -210,6 +253,10 @@ class GeocodingQuotaError(RuntimeError):
 	"""The Google geocoder quota is exhausted and the migration must not continue."""
 
 
+class GeocodingServiceError(RuntimeError):
+	"""The geocoder is temporarily unavailable and the record cannot be classified."""
+
+
 def _get_env_float(name: str, default: float) -> float:
 	value = os.getenv(name)
 	if value is None or str(value).strip() == "":
@@ -304,15 +351,34 @@ def geocode_address_google(full_address):
 	quota_retries = _get_env_int("GEOCODING_QUOTA_RETRIES", 2)
 	quota_retry_seconds = _get_env_float("GEOCODING_QUOTA_RETRY_SECONDS", 60.0)
 	base_delay_seconds = _get_env_float("GEOCODING_RETRY_BASE_SECONDS", 1.0)
+	service_attempt = 0
+	quota_attempt = 0
 
-	try:
-		for attempt in range(max_retries + 1):
+	while True:
+		try:
 			resp = _paced_geocode_get(url, timeout=10)
+		except requests.RequestException as error:
+			if service_attempt < max_retries:
+				service_attempt += 1
+				GEOCODING_RETRY_ATTEMPTS += 1
+				delay = base_delay_seconds * (2 ** (service_attempt - 1)) + random.uniform(0.0, 0.25)
+				logger.info(
+					f"Geocoding request retry {service_attempt}/{max_retries} for "
+					f"{full_address} (error={error}, waiting {delay:.2f}s)"
+				)
+				time.sleep(delay)
+				continue
+			GEOCODING_FAILED_AFTER_RETRIES += 1
+			raise GeocodingServiceError(
+				f"Google Maps Geocoding remained unavailable for {full_address}: {error}"
+			) from error
+
+		try:
 			if resp.status_code == 200:
 				data = resp.json()
 				status = data.get('status')
 				if status == 'OK' and data.get('results'):
-					if attempt > 0:
+					if service_attempt > 0:
 						GEOCODING_RECOVERED_AFTER_RETRY += 1
 					result = data['results'][0]
 					location = result['geometry']['location']
@@ -336,14 +402,21 @@ def geocode_address_google(full_address):
 						f"Google Maps Geocoding API denied the configured key for: {full_address}"
 					)
 
+				if status == 'OVER_DAILY_LIMIT':
+					GEOCODING_FAILED_AFTER_RETRIES += 1
+					raise GeocodingQuotaError(
+						f"Google Maps daily geocoding limit reached for: {full_address}"
+					)
+
 				if status == 'OVER_QUERY_LIMIT':
-					if attempt < quota_retries:
+					if quota_attempt < quota_retries:
+						quota_attempt += 1
 						GEOCODING_RETRY_ATTEMPTS += 1
-						delay = quota_retry_seconds * (attempt + 1) + random.uniform(0.0, 0.25)
+						delay = quota_retry_seconds * quota_attempt + random.uniform(0.0, 0.25)
 						logger.warning(
 							f"Geocoding quota reached for {full_address}; "
 							f"waiting {delay:.2f} seconds before retry "
-							f"{attempt + 1}/{quota_retries}"
+							f"{quota_attempt}/{quota_retries}"
 						)
 						time.sleep(delay)
 						continue
@@ -353,30 +426,35 @@ def geocode_address_google(full_address):
 						"cooldown retries"
 					)
 
-				if status == 'UNKNOWN_ERROR' and attempt < max_retries:
+				if status == 'UNKNOWN_ERROR' and service_attempt < max_retries:
+					service_attempt += 1
 					GEOCODING_RETRY_ATTEMPTS += 1
-					delay = base_delay_seconds * (2 ** attempt) + random.uniform(0.0, 0.25)
+					delay = base_delay_seconds * (2 ** (service_attempt - 1)) + random.uniform(0.0, 0.25)
 					logger.info(
-						f"Geocoding retry {attempt + 1}/{max_retries} for {full_address} "
+						f"Geocoding retry {service_attempt}/{max_retries} for {full_address} "
 						f"(status={status}, waiting {delay:.2f}s)"
 					)
 					time.sleep(delay)
 					continue
 
-				if status == 'UNKNOWN_ERROR' and attempt >= max_retries:
+				if status == 'UNKNOWN_ERROR':
 					GEOCODING_FAILED_AFTER_RETRIES += 1
+					raise GeocodingServiceError(
+						f"Google Maps Geocoding remained unavailable for {full_address}"
+					)
 
 				logger.warning(f"Google Maps API returned status: {status} for address: {full_address}")
 				return None
 
 			# Retry occasional gateway and service failures.
 			if resp.status_code == 429:
-				if attempt < quota_retries:
+				if quota_attempt < quota_retries:
+					quota_attempt += 1
 					GEOCODING_RETRY_ATTEMPTS += 1
-					delay = quota_retry_seconds * (attempt + 1) + random.uniform(0.0, 0.25)
+					delay = quota_retry_seconds * quota_attempt + random.uniform(0.0, 0.25)
 					logger.warning(
 						f"Geocoding returned HTTP 429; waiting {delay:.2f} seconds "
-						f"before retry {attempt + 1}/{quota_retries}"
+						f"before retry {quota_attempt}/{quota_retries}"
 					)
 					time.sleep(delay)
 					continue
@@ -386,29 +464,33 @@ def geocode_address_google(full_address):
 					"cooldown retries"
 				)
 
-			if resp.status_code in {429, 500, 502, 503, 504} and attempt < max_retries:
+			if resp.status_code in {500, 502, 503, 504} and service_attempt < max_retries:
+				service_attempt += 1
 				GEOCODING_RETRY_ATTEMPTS += 1
-				delay = base_delay_seconds * (2 ** attempt) + random.uniform(0.0, 0.25)
+				delay = base_delay_seconds * (2 ** (service_attempt - 1)) + random.uniform(0.0, 0.25)
 				logger.info(
-					f"Geocoding HTTP retry {attempt + 1}/{max_retries} for {full_address} "
+					f"Geocoding HTTP retry {service_attempt}/{max_retries} for {full_address} "
 					f"(http={resp.status_code}, waiting {delay:.2f}s)"
 				)
 				time.sleep(delay)
 				continue
 
-			if resp.status_code in {429, 500, 502, 503, 504} and attempt >= max_retries:
+			if resp.status_code in {500, 502, 503, 504}:
 				GEOCODING_FAILED_AFTER_RETRIES += 1
+				raise GeocodingServiceError(
+					f"Google Maps Geocoding request remained unavailable with HTTP "
+					f"{resp.status_code} for {full_address}"
+				)
 
 			logger.warning(f"Google Maps API request failed with status code: {resp.status_code}")
 			return None
-
-		logger.warning(f"Google Maps API exhausted retries for address: {full_address}")
-		return None
-	except GeocodingQuotaError:
-		raise
-	except Exception as e:
-		logger.warning(f"Error geocoding address '{full_address}': {e}")
-		return None
+		except (GeocodingQuotaError, GeocodingServiceError):
+			raise
+		except Exception as error:
+			GEOCODING_FAILED_AFTER_RETRIES += 1
+			raise GeocodingServiceError(
+				f"Unexpected geocoding error for {full_address}: {error}"
+			) from error
 
 def _valid_coordinates(value: Any) -> bool:
 	"""Return whether a stored coordinate pair is usable for client mapping."""
@@ -416,17 +498,20 @@ def _valid_coordinates(value: Any) -> bool:
 		isinstance(value, (list, tuple))
 		and len(value) == 2
 		and all(
-			isinstance(component, (int, float)) and not isinstance(component, bool)
+			isinstance(component, (int, float))
+			and not isinstance(component, bool)
+			and math.isfinite(component)
+			and component != 0
 			for component in value
 		)
 	)
 
 
-def _coordinate_lookup_key(address: Any, city: Any, state: Any) -> str:
+def _coordinate_lookup_key(address: Any, city: Any, state: Any, zip_code: Any = "") -> str:
 	"""Normalize a street location for coordinate reuse across workbook versions."""
 	parts = [
 		" ".join(str(value or "").strip().lower().split())
-		for value in (address, city, state)
+		for value in (address, city, state, zip_code)
 	]
 	return " ".join(part for part in parts if part)
 
@@ -464,6 +549,15 @@ def duplicate_client_ids(records: List[Dict[str, Any]]) -> Dict[str, List[int]]:
 		for client_id, rows in rows_by_id.items()
 		if client_id and len(rows) > 1
 	}
+
+
+def client_record_will_import(record: Dict[str, Any], migration) -> bool:
+	"""Mirror import_batch's active/recent-delivery inclusion rule."""
+	return (
+		str(record.get("Active", "")).strip().lower()
+		in {"yes", "true", "1", "active"}
+		or migration.check_recent_deliveries(record)
+	)
 
 
 # --- Begin full code from firebase_migration.py ---
@@ -1299,10 +1393,10 @@ class FirestoreMigration:
 					logger.debug(f"[Batch {batch_num}/{total_batches}] Record {idx}/{total_records} processed (ID: {doc_id})")
 				else:
 					logger.debug(f"[Batch] Record {idx}/{total_records} processed (ID: {doc_id})")
-			except GeocodingQuotaError as error:
+			except (GeocodingQuotaError, GeocodingServiceError) as error:
 				name_info = f"{row.get('FIRST', '')} {row.get('LAST', '')}".strip() or "<no name>"
 				logger.error(
-					"Geocoding quota stopped the migration while processing %s (ID %s): %s",
+					"Geocoding failure stopped the migration while processing %s (ID %s): %s",
 					name_info,
 					row.get("ID", "Unknown"),
 					error,
@@ -1445,7 +1539,7 @@ class FirestoreMigration:
 						self.stats.failed_imports += failed
 						logger.info(f"Batch {batch_num + 1}/{len(batches)} completed: "
 								  f"{successful} successful, {failed} failed")
-					except GeocodingQuotaError:
+					except (GeocodingQuotaError, GeocodingServiceError):
 						raise
 					except Exception as e:
 						logger.error(f"[ERROR] Batch {batch_num} failed: {str(e)}")
@@ -1504,7 +1598,7 @@ class FirestoreMigration:
 									f"Batch {i + 1}/{len(batches)} completed: "
 									f"{successful} successful, {failed} failed"
 								)
-							except GeocodingQuotaError:
+							except (GeocodingQuotaError, GeocodingServiceError):
 								raise
 							except Exception as e:
 								logger.error(f"[ERROR] Batch {i} failed: {str(e)}")
@@ -1525,7 +1619,7 @@ class FirestoreMigration:
 							f"Batch {i + 1}/{len(batches)} completed: "
 							f"{successful} successful, {failed} failed"
 						)
-					except GeocodingQuotaError:
+					except (GeocodingQuotaError, GeocodingServiceError):
 						raise
 					except Exception as e:
 						logger.error(f"[ERROR] Batch {i} failed: {str(e)}")
@@ -1582,12 +1676,16 @@ class FirestoreMigration:
 			return []
 	def __init__(
 		self,
-		service_account_path: str,
+		service_account_path: Optional[str],
 		project_id: str,
 		collection_name: str = "clients",
 		referral_collection_name: str = REFERRAL_COLLECTION_NAME,
 		create_only: bool = False,
 	):
+		if project_id != PROJECT_ID:
+			raise ValueError(
+				f"Refusing to initialize ETL for {project_id}; configured target is {PROJECT_ID}."
+			)
 		self.project_id = project_id
 		self.collection_name = collection_name
 		self.referral_collection_name = referral_collection_name
@@ -1603,11 +1701,7 @@ class FirestoreMigration:
 		self._live = None
 		self._geocode_cache: Dict[str, Dict[str, Any]] = {}
 		self._coordinates_by_id: Dict[str, Dict[str, Any]] = {}
-		# Initialize Firebase Admin SDK
-		if not firebase_admin._apps:
-			cred = credentials.Certificate(service_account_path)
-			firebase_admin.initialize_app(cred)
-		self.db = firestore.client()
+		self.db = initialize_firebase()
 		logger.info(f"Initialized Firestore client for project: {project_id}")
 		self._load_existing_coordinates()
 
@@ -1619,9 +1713,10 @@ class FirestoreMigration:
 			return
 
 		address_key = _coordinate_lookup_key(
-			data.get("streetName") or data.get("address"),
+			data.get("address") or data.get("streetName"),
 			data.get("city"),
 			data.get("state"),
+			data.get("zipCode"),
 		)
 		if not address_key.strip():
 			return
@@ -1665,7 +1760,7 @@ class FirestoreMigration:
 		"""Reuse a coordinate for an unchanged address or geocode and cache it."""
 		if not is_street_style_address(address):
 			return None
-		address_key = _coordinate_lookup_key(address, city, state)
+		address_key = _coordinate_lookup_key(address, city, state, zip_code)
 		existing = getattr(self, "_coordinates_by_id", {}).get(str(client_id), {})
 		if existing.get("address_key") == address_key:
 			return existing
@@ -1679,9 +1774,7 @@ class FirestoreMigration:
 			build_dc_geocoding_address(address, "", city, state, zip_code)
 		)
 		if not result:
-			raise RuntimeError(
-				f"Could not geocode client {client_id} at {address}, {city}, {state} {zip_code}"
-			)
+			return None
 		cache[address_key] = result
 		return result
 
@@ -1972,16 +2065,14 @@ class FirestoreMigration:
 				notes = "Status changed to Active due to recent deliveries."
 		tags = []
 		tefap_source_value = (
-			row.get("TEFAP_FY25")
-			or row.get("TEFAP FY25")
-			or row.get("TEFAP FY26")
-			or row.get("TEFAP FY27")
+			row.get("TEFAP_FY27")
+			if "TEFAP_FY27" in row
+			else row.get("TEFAP FY27")
 		)
 		tefap_cert_date = normalize_tefap_cert_date(tefap_source_value)
 		if tefap_cert_date:
 			tags.append("TEFAPOnFile")
-		excel_row_num = row.get("_excel_row_num")
-		if is_saturday_delivery_row(excel_row_num):
+		if is_saturday_delivery_row(row):
 			tags.append("Saturday Delivery")
 		# Old requirement: we used to keep the source Active value as a visible tag.
 		# We are not keeping that tag anymore; activeStatus remains the status field.
@@ -2073,11 +2164,6 @@ class FirestoreMigration:
 			doc_id,
 			zip_in_data,
 		)
-		if geocode_result is None and is_street_style_address(address_for_coords):
-			raise RuntimeError(
-				f"Could not geocode client {doc_id} at {address_for_coords}, "
-				f"{city}, {state} {zip_in_data}"
-			)
 		cached_ward = ""
 		if geocode_result:
 			latitude = geocode_result.get('latitude')
@@ -2097,10 +2183,9 @@ class FirestoreMigration:
 		ward_from_coordinates = cached_ward or get_ward_from_coordinates(coordinates)
 		ward_value = normalize_ward_value(ward_from_coordinates or row.get("Ward"))
 
-		DEFAULT_END_DATE = date(2026, 12, 31)
 		raw_end = row.get("EndDate") or row.get("End Date", "")
 		# Carry a real date; normalize_client_dates converts it on write.
-		end_date_dt = to_calendar_date(raw_end) or DEFAULT_END_DATE
+		end_date_dt = to_calendar_date(raw_end) or CLIENT_DEFAULT_END_DATE
 
 		# Map recurrence using the same normalized categories as deliveryFreq.
 		recurrence = self._map_frequency_category(row.get("Frequency", ""))
@@ -2249,18 +2334,19 @@ def delete_temp_collections():
 		print(f"❌ Error deleting temp collections: {e}")
 
 def main():
-	SERVICE_ACCOUNT_PATH = os.path.join("ETL", "food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json")
-	PROJECT_ID = "food-for-all-dc-caf23"
 	COLLECTION_NAME = CLIENT_COLLECTION_NAME
 	EXCEL_FILE_PATH = CLIENT_DATABASE_FILE_PATH
 	EXCEL_SHEET_NAME = CLIENT_DATABASE_SHEET_NAME
-	resolved_service_account_path = os.path.abspath(SERVICE_ACCOUNT_PATH)
+	resolved_service_account_path = (
+		os.path.abspath(SERVICE_ACCOUNT_PATH) if SERVICE_ACCOUNT_PATH else "Application Default Credentials"
+	)
 	resolved_failed_inserts_dir = os.path.abspath(os.path.join("ETL", "failed_inserts"))
 	logger.info(
 		"Startup paths: service_account=%s | failed_inserts_dir=%s",
 		resolved_service_account_path,
 		resolved_failed_inserts_dir,
 	)
+	print(f"Target Firebase project: {PROJECT_ID}")
 
 	# ====================================================================
 	# CRITICAL: Check for Google Maps API Key BEFORE doing anything else
@@ -2281,10 +2367,7 @@ def main():
 		print("\n❌ ETL aborted. Please set GOOGLE_MAPS_API_KEY and try again.\n")
 		sys.exit(1)
 
-	# Ensure Firebase Admin SDK is initialized before any Firestore operations
-	if not firebase_admin._apps:
-		cred = credentials.Certificate(SERVICE_ACCOUNT_PATH)
-		firebase_admin.initialize_app(cred)
+	initialize_firebase()
 
 	# Removed test insert record to avoid writing a persistent test document during migration
 
@@ -2312,7 +2395,12 @@ def main():
 		df["ID"] = df["ID"].astype(str).str.strip()
 		df = df[~df["ID"].str.lower().isin(["", "nan", "none", "null"])]
 		input_records = df.to_dict(orient='records')
-		duplicate_ids = duplicate_client_ids(input_records)
+		records_intended_for_import = [
+			record
+			for record in input_records
+			if client_record_will_import(record, migration)
+		]
+		duplicate_ids = duplicate_client_ids(records_intended_for_import)
 		if duplicate_ids:
 			duplicates = ", ".join(
 				f"{client_id} (rows {', '.join(map(str, rows))})"

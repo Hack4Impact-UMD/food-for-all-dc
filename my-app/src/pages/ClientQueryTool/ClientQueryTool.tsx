@@ -54,7 +54,6 @@ import { validateFilters } from "../../utils/queryToolValidation";
 import FilterValueInput from "./FilterValueInput";
 
 type QueryState = "idle" | "loading" | "results" | "empty" | "error";
-const ALLOWED_CLIENT_TAGS = new Set(["Saturday Delivery", "TEFAPOnFile"]);
 
 interface ResultColumn {
   key: string;
@@ -283,7 +282,7 @@ const ClientQueryTool: React.FC = () => {
     clientService
       .getAllTags()
       .then((tags) => {
-        if (isMounted) setTagOptions(tags.filter((tag) => ALLOWED_CLIENT_TAGS.has(tag)));
+        if (isMounted) setTagOptions(tags);
       })
       .catch(() => undefined);
 

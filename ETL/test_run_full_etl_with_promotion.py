@@ -25,11 +25,15 @@ class DeleteRouteDataTests(TestCase):
     prompt.assert_not_called()
     self.assertIn("Route-data deletion is disabled", console.print.call_args.args[0])
 
-  def test_plain_yes_does_not_enable_full_etl_route_deletion(self) -> None:
+  def test_plain_yes_aborts_full_etl_route_deletion(self) -> None:
     with patch("builtins.input", return_value="yes"):
-      result = pipeline._prompt_delete_routes(Mock())
+      with self.assertRaisesRegex(RuntimeError, "Full ETL cancelled"):
+        pipeline._prompt_delete_routes(Mock())
 
-    self.assertFalse(result)
+  def test_blank_response_aborts_full_etl_route_deletion(self) -> None:
+    with patch("builtins.input", return_value=""):
+      with self.assertRaisesRegex(RuntimeError, "Full ETL cancelled"):
+        pipeline._prompt_delete_routes(Mock())
 
   def test_exact_full_etl_phrase_enables_route_deletion(self) -> None:
     with patch("builtins.input", return_value=pipeline.ROUTE_DELETE_CONFIRMATION):
@@ -106,3 +110,55 @@ class CleanMasterTagsTests(TestCase):
         "tagColorPalette": ["#257e68"],
       }
     )
+
+  def test_adds_both_allowed_tags_when_master_metadata_lacks_them(self) -> None:
+    snapshot = Mock()
+    snapshot.to_dict.return_value = {"tags": ["HFA"], "tagColors": {"HFA": "#111111"}}
+    database = Mock()
+    database.collection.return_value.stream.return_value = [snapshot]
+
+    promotion._clean_master_tags(database)
+
+    snapshot.reference.set.assert_called_once_with(
+      {
+        "tags": ["Saturday Delivery", "TEFAPOnFile"],
+        "tagColors": {},
+      }
+    )
+
+
+class ProductionOnlyClientTests(TestCase):
+  def test_requires_target_project_confirmation(self) -> None:
+    with patch("builtins.input", return_value="PROMOTE TO wrong-project"):
+      with self.assertRaisesRegex(RuntimeError, "Promotion cancelled"):
+        promotion._confirm_target()
+
+  def test_requires_confirmation_before_removing_app_created_clients(self) -> None:
+    database = Mock()
+    database.collection.return_value.stream.return_value = [
+      Mock(id="ID-WORKBOOK"),
+      Mock(id="ID-APP-ONLY"),
+    ]
+
+    with patch("builtins.input", return_value="no"):
+      with self.assertRaisesRegex(RuntimeError, "production-only"):
+        promotion._confirm_production_only_client_removals(
+          database,
+          {"ID-WORKBOOK"},
+        )
+
+  def test_allows_exact_production_only_confirmation(self) -> None:
+    database = Mock()
+    database.collection.return_value.stream.return_value = [
+      Mock(id="ID-WORKBOOK"),
+      Mock(id="ID-APP-ONLY"),
+    ]
+
+    with patch(
+      "builtins.input",
+      return_value=promotion.PRODUCTION_ONLY_DELETE_CONFIRMATION,
+    ):
+      promotion._confirm_production_only_client_removals(
+        database,
+        {"ID-WORKBOOK"},
+      )

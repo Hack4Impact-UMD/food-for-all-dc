@@ -17,6 +17,7 @@ from typing import Any, Optional
 
 import firebase_admin
 from firebase_admin import credentials, firestore
+from etl_config import SERVICE_ACCOUNT_PATH, initialize_firebase
 
 from client_dates import (
     CLIENT_DATE_FIELDS,
@@ -27,7 +28,7 @@ from client_dates import (
 )
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CREDENTIALS = ROOT / "ETL" / "food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json"
+DEFAULT_CREDENTIALS = Path(SERVICE_ACCOUNT_PATH) if SERVICE_ACCOUNT_PATH else None
 
 DATE_FIELDS = list(CLIENT_DATE_FIELDS)
 
@@ -108,8 +109,13 @@ def main() -> None:
     args = parse_args()
 
     if not firebase_admin._apps:
-        firebase_admin.initialize_app(credentials.Certificate(str(args.credentials)))
-    database = firestore.client()
+        if args.credentials:
+            firebase_admin.initialize_app(credentials.Certificate(str(args.credentials)))
+            database = firestore.client()
+        else:
+            database = initialize_firebase()
+    else:
+        database = firestore.client()
 
     rows: list[dict[str, Any]] = []
     actions: Counter = Counter()

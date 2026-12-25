@@ -30,14 +30,10 @@ correct:
 
 import os
 
-import firebase_admin
-from firebase_admin import credentials, firestore
+from firebase_admin import firestore
+from etl_config import initialize_firebase
 
 # Constants aligned with firebase_migration_v2.py and referral_cleanup.py
-SERVICE_ACCOUNT_PATH = os.path.join(
-    "ETL", "food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json"
-)
-PROJECT_ID = "food-for-all-dc-caf23"
 REFERRAL_COLLECTION = "referral"
 TEMP_REFERRAL_COLLECTION = "temp-new-referral"
 
@@ -45,11 +41,7 @@ TEMP_REFERRAL_COLLECTION = "temp-new-referral"
 def _init_firestore() -> firestore.Client:
     """Initialize Firebase Admin SDK and return a Firestore client."""
 
-    if not firebase_admin._apps:
-        cred = credentials.Certificate(SERVICE_ACCOUNT_PATH)
-        firebase_admin.initialize_app(cred, {"projectId": PROJECT_ID})
-
-    return firestore.client()
+    return initialize_firebase()
 
 
 def promote_temp_to_referral() -> None:
