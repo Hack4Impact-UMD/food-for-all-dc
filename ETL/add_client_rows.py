@@ -21,7 +21,7 @@ SERVICE_ACCOUNT_PATH = os.path.join(
     "ETL", "food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json"
 )
 PROJECT_ID = "food-for-all-dc-caf23"
-DEFAULT_WORKBOOK = os.path.join("ETL", "FFA_CLIENT_DATABASE_JULY2026.xlsx")
+DEFAULT_WORKBOOK = os.path.join("ETL", "FFA_CLIENT_DATABASE_DEC2026.xlsx")
 DEFAULT_SHEET = "Current Deliveries"
 PRODUCTION_CLIENTS_COLLECTION = "client-profile2"
 PRODUCTION_REFERRALS_COLLECTION = "referral"

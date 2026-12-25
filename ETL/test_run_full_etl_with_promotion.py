@@ -7,11 +7,11 @@ for module_name in (
   "firebase_migration_v2",
   "prune_temp_referrals_no_contact",
   "cleanup_temp_referrals_name_from_org",
-  "promote_temp_clients_and_referrals",
 ):
   sys.modules.setdefault(module_name, Mock())
 
 import run_full_etl_with_promotion as pipeline
+import promote_temp_clients_and_referrals as promotion
 
 
 class DeleteRouteDataTests(TestCase):
@@ -75,3 +75,34 @@ class DeleteRouteDataTests(TestCase):
       pipeline.main()
 
     delete_route_data.assert_called_once()
+
+
+class CleanMasterTagsTests(TestCase):
+  def test_keeps_only_allowed_tags_and_matching_colors(self) -> None:
+    snapshot = Mock()
+    snapshot.to_dict.return_value = {
+      "tags": ["HFA", "TEFAPOnFile", "Saturday Delivery", "test"],
+      "tagColors": {
+        "HFA": "#111111",
+        "TEFAPOnFile": "#257e68",
+        "Saturday Delivery": "#177ade",
+        "test": "#ffffff",
+      },
+      "tagColorPalette": ["#257e68"],
+    }
+    database = Mock()
+    database.collection.return_value.stream.return_value = [snapshot]
+
+    updated = promotion._clean_master_tags(database)
+
+    self.assertEqual(updated, 1)
+    snapshot.reference.set.assert_called_once_with(
+      {
+        "tags": ["Saturday Delivery", "TEFAPOnFile"],
+        "tagColors": {
+          "TEFAPOnFile": "#257e68",
+          "Saturday Delivery": "#177ade",
+        },
+        "tagColorPalette": ["#257e68"],
+      }
+    )

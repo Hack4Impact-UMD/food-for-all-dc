@@ -238,7 +238,9 @@ const FilterValueInput: React.FC<FilterValueInputProps> = ({
       ...(isOrganizationField(fieldDef) ? referralOrgOptions : []),
       ...(fieldDef.field === "assignedDriverName" ? driverOptions : []),
       ...(fieldDef.type === "textList" ? tagOptions : []),
-      ...fieldOptions,
+      ...(fieldDef.type === "textList"
+        ? fieldOptions.filter((option) => tagOptions.includes(option))
+        : fieldOptions),
     ])
   );
   const displayOptions = Array.from(

@@ -46,6 +46,8 @@ PROD_CLIENTS_COLLECTION = "client-profile2"
 PROD_REFERRAL_COLLECTION = "referral"
 TEMP_CLIENTS_COLLECTION = "temp-profile2"
 TEMP_REFERRAL_COLLECTION = "temp-referral"
+TAGS_COLLECTION = "tags"
+ALLOWED_CLIENT_TAGS = ("Saturday Delivery", "TEFAPOnFile")
 
 
 # Per-step error log configuration for this ETL phase.
@@ -213,6 +215,30 @@ def _delete_docs_not_in_ids(
     return deleted
 
 
+def _clean_master_tags(db: firestore.Client) -> int:
+    """Restrict the app's master tag metadata to ETL-owned client tags."""
+    allowed = set(ALLOWED_CLIENT_TAGS)
+    updated = 0
+    for snapshot in db.collection(TAGS_COLLECTION).stream():
+        data = snapshot.to_dict() or {}
+        tags = [tag for tag in ALLOWED_CLIENT_TAGS if tag in (data.get("tags") or [])]
+        tag_colors = {
+            tag: color
+            for tag, color in (data.get("tagColors") or {}).items()
+            if tag in allowed
+        }
+        if data.get("tags") != tags or data.get("tagColors", {}) != tag_colors:
+            snapshot.reference.set(
+                {
+                    **data,
+                    "tags": tags,
+                    "tagColors": tag_colors,
+                }
+            )
+            updated += 1
+    return updated
+
+
 def _run() -> None:
     db = _init_firestore()
 
@@ -239,9 +265,14 @@ def _run() -> None:
     _delete_docs_not_in_ids(db, PROD_REFERRAL_COLLECTION, temp_referral_ids)
     print()
 
-    # 3. Optionally, clear sandbox collections so there is no confusion
+    print("🧹 Step 3/4: Clean master client tags...")
+    cleaned_tag_docs = _clean_master_tags(db)
+    print(f"✅ Cleaned {cleaned_tag_docs} master tag document(s).")
+    print()
+
+    # 4. Optionally, clear sandbox collections so there is no confusion
     # between old and new.
-    print("🧹 Step 3/3: Delete sandbox docs from temp-profile2 and temp-referral...")
+    print("🧹 Step 4/4: Delete sandbox docs from temp-profile2 and temp-referral...")
     _delete_all_docs(db, TEMP_CLIENTS_COLLECTION)
     _delete_all_docs(db, TEMP_REFERRAL_COLLECTION)
 

@@ -418,21 +418,23 @@ const Spreadsheet: React.FC = () => {
     direction: "asc" | "desc" | null;
   }>({ key: "fullname", direction: "asc" });
 
-  // Sorting handler
+  const [forceRerender, setForceRerender] = useState(0);
+  const virtuosoRef = React.useRef<any>(null);
+  const { clients, loading, loadingMore, hasMore, error, refresh, loadMore, loadAllRemaining } =
+    useClientData();
+  // Sorting only the initially loaded page produces misleading global ordering.
   const handleSort = (key: string) => {
+    if (hasMore && !loadingMore) {
+      void loadAllRemaining();
+    }
     setSortConfig((prev) => {
       if (prev.key === key) {
-        // Toggle direction only between asc and desc
         if (prev.direction === "asc") return { key, direction: "desc" };
         return { key, direction: "asc" };
       }
       return { key, direction: "asc" };
     });
   };
-  const [forceRerender, setForceRerender] = useState(0);
-  const virtuosoRef = React.useRef<any>(null);
-  const { clients, loading, loadingMore, hasMore, error, refresh, loadMore, loadAllRemaining } =
-    useClientData();
   const { showError, showSuccess, showWarning } = useNotifications();
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");

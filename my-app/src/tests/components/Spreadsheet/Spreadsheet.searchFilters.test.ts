@@ -6,6 +6,11 @@ describe("Spreadsheet search filter regression guards", () => {
   const sourcePath = path.resolve(__dirname, "../../../components/Spreadsheet/Spreadsheet.tsx");
   const source = fs.readFileSync(sourcePath, "utf8");
 
+  it("loads remaining pages before applying a user sort", () => {
+    expect(source).toContain("if (hasMore && !loadingMore) {");
+    expect(source).toContain("void loadAllRemaining();");
+  });
+
   it("supports multi-value key:value filters for the Clients page search", () => {
     expect(source).toContain("splitFilterValues(searchValue)");
     expect(source).toContain("matchesAnySearchValue");

@@ -622,7 +622,7 @@ const Profile = () => {
       setClientId(clientIdParam);
       getProfileById(clientIdParam).then((profileData) => {
         if (profileData) {
-          setTags(profileData.tags?.filter((tag) => allTags.includes(tag)) || []);
+          setTags(profileData.tags || []);
           // Remove config-driven dynamic fields from top-level profileData
           if (profileData.miscellaneousDynamicFields) {
             const configFieldIds: string[] = Array.isArray(configFields)
@@ -653,7 +653,7 @@ const Profile = () => {
       setSelectedCaseWorker(null);
       setProfileLoaded(false);
     }
-  }, [clientIdParam, allTags, configFields, profileLoaded]);
+  }, [clientIdParam, configFields, profileLoaded]);
 
   useEffect(() => {
     void refreshDeliveryData();

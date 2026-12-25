@@ -83,7 +83,7 @@ Security requirements:
 
 ### 2. Place the required Excel files
 
-- `FFA_CLIENT_DATABASE_JULY2026.xlsx`: The main client database exported from Google Sheets as an Excel file.
+- `FFA_CLIENT_DATABASE_DEC2026.xlsx`: The main client database exported from Google Sheets as an Excel file.
 - `Client Referral Form v.3_20_24 (Responses).xlsx`: Referral/case worker form responses exported from Google Sheets as an Excel file.
 
 **Note:** Download/export the Google Sheets as `.xlsx` files and place
@@ -104,10 +104,10 @@ For each sheet:
 1. Open the Google Sheet.
 2. Click `File` -> `Download` -> `Microsoft Excel (.xlsx)`.
 3. Save the files with these exact names:
-   - `FFA_CLIENT_DATABASE_JULY2026.xlsx`
+   - `FFA_CLIENT_DATABASE_DEC2026.xlsx`
    - `Client Referral Form v.3_20_24 (Responses).xlsx`
 4. Move both files into the `ETL` folder:
-   - `food-for-all-dc/ETL/FFA_CLIENT_DATABASE_JULY2026.xlsx`
+   - `food-for-all-dc/ETL/FFA_CLIENT_DATABASE_DEC2026.xlsx`
    - `food-for-all-dc/ETL/Client Referral Form v.3_20_24 (Responses).xlsx`
 
 The ETL script expects those names and locations.
@@ -348,7 +348,7 @@ npm run etl
 
 
 ## Required Excel Files
-- `FFA_CLIENT_DATABASE_JULY2026.xlsx`: The main client database exported from Google Sheets as an Excel file.
+- `FFA_CLIENT_DATABASE_DEC2026.xlsx`: The main client database exported from Google Sheets as an Excel file.
 - `Client Referral Form v.3_20_24 (Responses).xlsx`: Referral/case worker form responses exported from Google Sheets as an Excel file.
 
 **Note:** You must download/export the Google Sheets as `.xlsx` files and place them in this folder before running the ETL.
@@ -356,7 +356,11 @@ npm run etl
 ## Data Mapping
 Below is the current mapping used by `ETL/firebase_migration_v2.py` for the new spreadsheet format.
 
-### FFA_CLIENT_DATABASE_JULY2026.xlsx (sheet: `Current Deliveries`) -> `client-profile2`
+### FFA_CLIENT_DATABASE_DEC2026.xlsx (sheet: `Current Deliveries`) -> `client-profile2`
+
+Rows 3343-3350 are workbook spacer/section content, including the embedded
+Saturday header, and are excluded from migration. Client rows 3351 and later
+are tagged `Saturday Delivery`; earlier client rows are handled normally.
 
 | Excel Column(s) | Firestore Field |
 |-----------------|-----------------|
@@ -383,7 +387,7 @@ Below is the current mapping used by `ETL/firebase_migration_v2.py` for the new 
 | `Language` | `language` |
 | `StartDate_database` or `StartDate_referral` or `Start Date` | `startDate` (Timestamp) |
 | `EndDate` or `End Date` (defaulted/validated by ETL) | `endDate` (Timestamp) |
-| `TEFAP_FY25` / `TEFAP FY25` / `TEFAP FY26` | `tefapCertDate` (Timestamp for 2026-03-15 when true, `null` when false), legacy `tefapCert`, and `tags` (`TEFAPOnFile`) |
+| `TEFAP_FY25` / `TEFAP FY25` / `TEFAP FY26` / `TEFAP FY27` | `tefapCertDate` (Timestamp for 2027-03-15 when true, `null` when false), legacy `tefapCert`, and `tags` (`TEFAPOnFile`) |
 | `Active` and date-window logic | `activeStatus` |
 
 #### Date handling
