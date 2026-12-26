@@ -87,7 +87,7 @@ import type { ClientDeliverySummary } from "../../utils/lastDeliveryDate";
 import { formatAddressWithQuadrantAndUnit } from "../../utils/addressFormat";
 import { useTagColors } from "../../context/TagColorContext";
 import { getReadableTagTextColor, getTagColor, TagColorMap } from "../../utils/tagColors";
-import { requestCompleteSort } from "./sortPagination";
+import { useCompleteSort } from "./sortPagination";
 import { isTefapCertValid } from "../../utils/tefapCert";
 
 const addablePropertyKeyLabelMap: Record<string, string> = {
@@ -423,15 +423,10 @@ const Spreadsheet: React.FC = () => {
   const virtuosoRef = React.useRef<any>(null);
   const { clients, loading, loadingMore, hasMore, error, refresh, loadMore, loadAllRemaining } =
     useClientData();
-  const pendingSortLoadAllRef = React.useRef(false);
-  // Sorting only the initially loaded page produces misleading global ordering.
+  const [userSorted, setUserSorted] = useState(false);
+  useCompleteSort(userSorted, hasMore, loading || loadingMore, error, loadAllRemaining);
   const handleSort = (key: string) => {
-    requestCompleteSort(
-      hasMore,
-      loading || loadingMore,
-      loadAllRemaining,
-      pendingSortLoadAllRef
-    );
+    setUserSorted(true);
     setSortConfig((prev) => {
       if (prev.key === key) {
         if (prev.direction === "asc") return { key, direction: "desc" };
@@ -440,17 +435,6 @@ const Spreadsheet: React.FC = () => {
       return { key, direction: "asc" };
     });
   };
-  React.useEffect(() => {
-    if (!pendingSortLoadAllRef.current) return;
-    if (loading || loadingMore) return;
-    if (!hasMore) {
-      pendingSortLoadAllRef.current = false;
-      return;
-    } else {
-      pendingSortLoadAllRef.current = false;
-      void loadAllRemaining();
-    }
-  }, [hasMore, loading, loadingMore, loadAllRemaining]);
   const { showError, showSuccess, showWarning } = useNotifications();
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");

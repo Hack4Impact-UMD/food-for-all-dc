@@ -20,15 +20,18 @@ def _standardize_address_directions(value: Any) -> str:
     )
 
 
-def is_street_style_address(address: Any) -> bool:
-    text = str(address or "").strip()
-    return bool(
-        re.match(
-            r"^(?:[^,\d]+,\s*)?\d{1,5}[A-Za-z]?\s+\S",
-            text,
-            flags=re.IGNORECASE,
-        )
+def street_prefix(address: str) -> re.Match[str] | None:
+    """Match through the house number, including an optional building name."""
+    return re.match(
+        r"^\s*(?:[^\d,]+(?:,\s*|\s+))?\d{1,5}(?:-\d{1,5}|-?[a-z])?\s+"
+        r"(?!(?:days?|weeks?|months?|years?)\s+ago\b)(?=\S)",
+        address,
+        re.IGNORECASE,
     )
+
+
+def is_street_style_address(address: Any) -> bool:
+    return street_prefix(str(address or "")) is not None
 
 
 def canonicalize_dc_street_address(address: Any, quadrant: Any) -> str:

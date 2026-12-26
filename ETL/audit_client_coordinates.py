@@ -17,7 +17,6 @@ from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CREDENTIALS = Path(SERVICE_ACCOUNT_PATH) if SERVICE_ACCOUNT_PATH else None
-DEFAULT_ENV_FILE = ROOT / "my-app" / ".env"
 GEOCODING_URL = "https://maps.googleapis.com/maps/api/geocode/json"
 CSV_FIELDNAMES = [
     "client_id",
@@ -38,17 +37,6 @@ CSV_FIELDNAMES = [
     "geocode_status",
     "geocode_error",
 ]
-
-
-def load_env_file(path: Path) -> None:
-    if not path.exists():
-        return
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        name, value = line.split("=", 1)
-        os.environ.setdefault(name.strip(), value.strip().strip('"').strip("'"))
 
 
 def normalize_coordinates(value: Any) -> Optional[tuple[float, float]]:
@@ -187,7 +175,6 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    load_env_file(DEFAULT_ENV_FILE)
     api_key = os.getenv("REACT_APP_GOOGLE_MAPS_API_KEY") or os.getenv("GOOGLE_MAPS_API_KEY")
     if not api_key:
         raise RuntimeError("Google Maps API key is not configured.")

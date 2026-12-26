@@ -1,42 +1,40 @@
 import fs from "fs";
 import path from "path";
 import { describe, expect, it, jest } from "@jest/globals";
-import { requestCompleteSort } from "../../../components/Spreadsheet/sortPagination";
+import { renderHook } from "@testing-library/react";
+import { useCompleteSort } from "../../../components/Spreadsheet/sortPagination";
 
 describe("Spreadsheet search filter regression guards", () => {
   const sourcePath = path.resolve(__dirname, "../../../components/Spreadsheet/Spreadsheet.tsx");
   const source = fs.readFileSync(sourcePath, "utf8");
 
-  it("loads remaining pages before applying a user sort", () => {
+  it("loads all pages on user sort and again after a refresh without a second click", () => {
     const loadAllRemaining = jest.fn(() => Promise.resolve());
-    const pendingRef = { current: false };
-
-    requestCompleteSort(true, false, loadAllRemaining, pendingRef);
-
+    const { rerender } = renderHook(
+      ({ sorted, more, loading }) => useCompleteSort(sorted, more, loading, null, loadAllRemaining),
+      { initialProps: { sorted: false, more: true, loading: false } }
+    );
+    expect(loadAllRemaining).not.toHaveBeenCalled();
+    rerender({ sorted: true, more: true, loading: false });
+    rerender({ sorted: true, more: false, loading: false });
+    rerender({ sorted: true, more: false, loading: true });
     expect(loadAllRemaining).toHaveBeenCalledTimes(1);
+    rerender({ sorted: true, more: true, loading: false });
+    expect(loadAllRemaining).toHaveBeenCalledTimes(2);
   });
 
-  it("queues a complete sort load while a page is loading", () => {
+  it.each([true, false])("waits for a pending page or refresh (hasMore=%s)", (more) => {
     const loadAllRemaining = jest.fn(() => Promise.resolve());
-    const pendingRef = { current: false };
-
-    requestCompleteSort(true, true, loadAllRemaining, pendingRef);
+    const { rerender } = renderHook(
+      ({ loading, hasMore, failed }) =>
+        useCompleteSort(true, hasMore, loading, failed, loadAllRemaining),
+      { initialProps: { loading: true, hasMore: more, failed: false } }
+    );
     expect(loadAllRemaining).not.toHaveBeenCalled();
-    expect(pendingRef.current).toBe(true);
-
-    requestCompleteSort(true, false, loadAllRemaining, pendingRef);
+    rerender({ loading: false, hasMore: true, failed: false });
+    rerender({ loading: true, hasMore: true, failed: false });
+    rerender({ loading: false, hasMore: true, failed: true });
     expect(loadAllRemaining).toHaveBeenCalledTimes(1);
-    expect(pendingRef.current).toBe(false);
-  });
-
-  it("queues a complete sort during a refresh before hasMore is restored", () => {
-    const loadAllRemaining = jest.fn(() => Promise.resolve());
-    const pendingRef = { current: false };
-
-    requestCompleteSort(false, true, loadAllRemaining, pendingRef);
-
-    expect(loadAllRemaining).not.toHaveBeenCalled();
-    expect(pendingRef.current).toBe(true);
   });
 
   it("supports multi-value key:value filters for the Clients page search", () => {

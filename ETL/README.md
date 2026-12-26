@@ -56,6 +56,7 @@ The ETL target is centralized in `ETL/etl_config.py`:
 - Default Firebase project: `food-for-all-dc-ffa`
 - Default credentials: Google Application Default Credentials
 - Optional service account override: `ETL_FIREBASE_SERVICE_ACCOUNT_PATH`
+- The ETL reads `my-app/.env` before selecting the Firebase target and credentials. Shell variables take precedence.
 
 What this file is used for:
 
@@ -142,8 +143,8 @@ The ETL still cleans master client tags to `Saturday Delivery` and
 | `temp-referral` | Clear and rebuild as staging referral/case-worker data. |
 | `client-profile2` | Replace from the completed `temp-profile2` Day One load. |
 | `referral` | Replace from the completed `temp-referral` Day One load. |
-| `events` | Delete during a confirmed full replacement ETL. |
-| `clusters` | Delete during a confirmed full replacement ETL. |
+| `events` | Preserve unless route deletion is explicitly requested. |
+| `clusters` | Preserve unless route deletion is explicitly requested. |
 | `Drivers2` | Preserve. Driver records are maintained in the app and cannot be rebuilt from the spreadsheet data used by ETL. |
 | `users` | Preserve. User accounts and roles are maintained by the app and authentication system. |
 | `tags` | Clean to `Saturday Delivery` and `TEFAPOnFile`; remove obsolete color entries. |
@@ -348,7 +349,9 @@ npm run etl
 - A full replacement ETL preserves `events` and `clusters` by default; typing the exact `DELETE FULL ETL ROUTE DATA` phrase is required only when explicitly clearing route history
 - Set `GEOCODING_FORCE_REFRESH=1` for a run when valid-but-wrong cached coordinates must be rechecked against Google
 - Master/client tags are cleaned to `Saturday Delivery` and `TEFAPOnFile`
-- The legacy Reports-page HFA metric is not populated by this Day One ETL; its result is expected to be zero after tag cleanup
+- Reports still count `HFA` (Healthy Food Access) and `FAM` (Food as Medicine) by client tag. Both counts will be zero after a full replacement because neither tag is imported. This does not mean no clients received those services.
+- Add-only files can use any filename if all selected rows have valid end dates. Otherwise include the month and year (e.g. `DEC152026`); the fallback is December 31 of the following year.
+- Unmatched and out-of-area addresses import without coordinates and appear in the full ETL failed geocoding report. Quota and service errors still stop the import.
 - Deleting `events` and `clusters` is optional and requires the exact confirmation phrase `DELETE FULL ETL ROUTE DATA`; blank or any other response preserves them and continues the ETL
 - Always backup `client-profile2`, `referral`, the `tags` metadata document, `events`, and `clusters` before promoting
 - Review `temp-profile2` and `temp-referral` in Firestore console after Option 1/2

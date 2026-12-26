@@ -1,17 +1,15 @@
-export const requestCompleteSort = (
+import { useEffect } from "react";
+
+export const useCompleteSort = (
+  userSorted: boolean,
   hasMore: boolean,
   isLoading: boolean,
-  loadAllRemaining: () => Promise<void>,
-  pendingRef: { current: boolean }
+  error: unknown,
+  loadAllRemaining: () => Promise<void>
 ): void => {
-  if (isLoading) {
-    pendingRef.current = true;
-    return;
-  }
-  if (!hasMore) {
-    pendingRef.current = false;
-    return;
-  }
-  pendingRef.current = false;
-  void loadAllRemaining();
+  useEffect(() => {
+    if (userSorted && hasMore && !isLoading && !error) {
+      void loadAllRemaining();
+    }
+  }, [userSorted, hasMore, isLoading, error, loadAllRemaining]);
 };

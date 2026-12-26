@@ -14,6 +14,7 @@ from typing import Iterable
 
 import pandas as pd
 from firebase_admin import firestore
+from client_dates import to_calendar_date
 from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
 
 
@@ -169,9 +170,9 @@ def main(argv: list[str] | None = None) -> int:
             require_tefap_fy27=False,
         )
         records = select_rows(dataframe, row_numbers)
-        workbook_default_end_date = migration_module.default_end_date_for_workbook(
-            str(workbook)
-        )
+        workbook_default_end_date = None
+        if any(to_calendar_date(row.get("EndDate")) is None for row in records):
+            workbook_default_end_date = migration_module.default_end_date_for_workbook(str(workbook))
     except Exception as error:
         print(f"ERROR: Unable to load selected workbook rows: {error}")
         return 2
@@ -233,13 +234,22 @@ def main(argv: list[str] | None = None) -> int:
         print("No selected clients were written.")
         return 1
 
-    stats = migration.migrate_data(
-        file_path=None,
-        batch_size=min(250, len(records)),
-        max_workers=1,
-        use_threading=False,
-        records_override=records,
-    )
+    try:
+        stats = migration.migrate_data(
+            file_path=None,
+            batch_size=min(250, len(records)),
+            max_workers=1,
+            use_threading=False,
+            records_override=records,
+        )
+    except (migration_module.GeocodingQuotaError, migration_module.GeocodingServiceError) as error:
+        print(f"ERROR: {error}")
+        saved = set(find_existing_client_ids(db, client_ids))
+        print("Selected IDs now in production:", ", ".join(sorted(saved)) or "none")
+        print("Remaining rows:", ", ".join(
+            str(row["_excel_row_num"]) for row in records if row["ID"] not in saved
+        ) or "none")
+        return 1
 
     if stats.failed_imports or stats.successful_imports != len(records):
         print(

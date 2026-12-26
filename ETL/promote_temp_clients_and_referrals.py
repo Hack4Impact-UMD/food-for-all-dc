@@ -249,13 +249,19 @@ def _confirm_production_only_client_removals(
         "from the workbook-derived staging set."
     )
     print("First affected IDs:", ", ".join(production_only_ids[:25]))
-    response = input(
-        f"Type {PRODUCTION_ONLY_DELETE_CONFIRMATION} to delete them during promotion: "
-    ).strip()
-    if response != PRODUCTION_ONLY_DELETE_CONFIRMATION:
-        raise RuntimeError(
-            "Promotion cancelled: production-only client removals were not confirmed."
-        )
+    for attempt in range(3):
+        response = input(
+            f"Type {PRODUCTION_ONLY_DELETE_CONFIRMATION} to delete them during promotion "
+            f"or press Enter to cancel (attempt {attempt + 1}/3): "
+        ).strip()
+        if response == PRODUCTION_ONLY_DELETE_CONFIRMATION:
+            return
+        if not response or response.lower() in {"no", "n", "cancel"}:
+            break
+        print("Confirmation did not match.")
+    raise RuntimeError(
+        "Promotion cancelled: production-only client removals were not confirmed."
+    )
 
 
 def _confirm_target() -> None:

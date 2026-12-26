@@ -156,6 +156,15 @@ class CleanMasterTagsTests(TestCase):
 
 
 class ProductionOnlyClientTests(TestCase):
+  def test_retries_production_only_typo_but_never_accepts_three_misses(self) -> None:
+    database = Mock()
+    database.collection.return_value.stream.return_value = [Mock(id="ID-APP-ONLY")]
+    with patch("builtins.input", side_effect=["typo", promotion.PRODUCTION_ONLY_DELETE_CONFIRMATION]):
+      promotion._confirm_production_only_client_removals(database, {"ID-1"})
+    with patch("builtins.input", side_effect=["typo"] * 3):
+      with self.assertRaisesRegex(RuntimeError, "production-only"):
+        promotion._confirm_production_only_client_removals(database, {"ID-1"})
+
   def test_requires_target_project_confirmation(self) -> None:
     with patch("builtins.input", return_value="PROMOTE TO wrong-project"):
       with self.assertRaisesRegex(RuntimeError, "Promotion cancelled"):

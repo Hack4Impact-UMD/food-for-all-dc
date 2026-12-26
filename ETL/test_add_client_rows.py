@@ -1,10 +1,18 @@
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
+import traceback
+import os
+import runpy
+from io import StringIO
+from dotenv import load_dotenv
+import etl_config
+import requests
 
 import pandas as pd
 from datetime import datetime
 
 from add_client_rows import (
+    main as add_rows,
     find_existing_client_ids,
     get_row_numbers,
     parse_row_numbers,
@@ -32,8 +40,26 @@ from etl_config import PROJECT_ID
 
 class WorkbookSectionTests(TestCase):
     def test_default_etl_target_matches_deployed_project(self) -> None:
-        self.assertEqual(PROJECT_ID, "food-for-all-dc-ffa")
+        with patch.dict(os.environ), patch("dotenv.load_dotenv"):
+            os.environ.pop("ETL_FIREBASE_PROJECT_ID", None)
+            self.assertEqual(runpy.run_path(etl_config.__file__)["PROJECT_ID"], "food-for-all-dc-ffa")
         self.assertEqual(str(CLIENT_DEFAULT_END_DATE), "2027-12-31")
+
+    def test_env_file_loaded_before_target_selection_and_shell_wins(self) -> None:
+        def load_test_env(path):
+            self.assertTrue(os.path.normpath(path).endswith(os.path.join("my-app", ".env")))
+            return load_dotenv(stream=StringIO(
+                "ETL_FIREBASE_PROJECT_ID=file-test\nETL_FIREBASE_SERVICE_ACCOUNT_PATH=test.json"
+            ))
+
+        with patch.dict(os.environ), patch("dotenv.load_dotenv", side_effect=load_test_env):
+            os.environ.pop("ETL_FIREBASE_PROJECT_ID", None)
+            os.environ.pop("ETL_FIREBASE_SERVICE_ACCOUNT_PATH", None)
+            config = runpy.run_path(etl_config.__file__)
+            self.assertEqual(config["PROJECT_ID"], "file-test")
+            self.assertEqual(config["SERVICE_ACCOUNT_PATH"], "test.json")
+            os.environ["ETL_FIREBASE_PROJECT_ID"] = "shell-test"
+            self.assertEqual(runpy.run_path(etl_config.__file__)["PROJECT_ID"], "shell-test")
 
     def test_normalizes_december_tefap_header(self) -> None:
         dataframe = pd.DataFrame(
@@ -166,12 +192,30 @@ class WorkbookSectionTests(TestCase):
         self.assertFalse(normalized.iloc[0]["_is_saturday_delivery"])
 
     def test_default_end_date_accepts_any_month_and_rejects_unknown_year(self) -> None:
+        self.assertEqual(str(default_end_date_for_workbook("CLIENTS_DEC152026.xlsx")), "2027-12-31")
         self.assertEqual(
             str(default_end_date_for_workbook("FFA_CLIENT_DATABASE_JAN2027.xlsx")),
             "2028-12-31",
         )
         with self.assertRaisesRegex(ValueError, "workbook year"):
             default_end_date_for_workbook("client-export.xlsx")
+
+    def test_add_only_needs_dated_filename_only_for_missing_end_dates(self) -> None:
+        frame = pd.DataFrame([{"ID": "A", "End Date": "12/31/2027"}, {"ID": "B"}])
+        with (
+            patch("add_client_rows.Path.exists", return_value=True),
+            patch("add_client_rows.pd.read_excel", return_value=frame),
+            patch("add_client_rows.initialize_firebase"),
+            patch("add_client_rows.find_existing_client_ids", return_value=[]),
+            patch.dict("os.environ", {"REACT_APP_GOOGLE_MAPS_API_KEY": "test-key"}),
+            patch("builtins.input", return_value="ADD ONLY"),
+            patch("firebase_migration_v2.FirestoreMigration") as migration,
+        ):
+            migration.return_value.migrate_data.return_value = MigrationStats(successful_imports=1)
+            args = ["--workbook", "new_clients.xlsx", "--rows"]
+            self.assertEqual(add_rows(args + ["2"]), 0)
+            self.assertEqual(add_rows(args + ["2-3"]), 2)
+            migration.return_value.migrate_data.assert_called_once()
 
     def test_reports_duplicate_client_ids_and_excel_rows(self) -> None:
         duplicates = duplicate_client_ids(
@@ -213,7 +257,7 @@ class CoordinateReuseTests(TestCase):
         with self.assertRaisesRegex(ValueError, "configured target"):
             FirestoreMigration(
                 service_account_path=None,
-                project_id="food-for-all-dc-caf23",
+                project_id=f"{PROJECT_ID}-wrong",
                 collection_name="temp-profile2",
             )
 
@@ -287,19 +331,18 @@ class CoordinateReuseTests(TestCase):
         geocode_address.assert_called_once()
 
     def test_force_refresh_rechecks_valid_cached_coordinates(self) -> None:
-        migration = self._build_migration()
-        migration._geocode_cache["120 1st st ne washington dc 20002"] = {
-            "latitude": 38.9,
-            "longitude": -77.0,
-        }
-
         with (
             patch.dict("os.environ", {"GEOCODING_FORCE_REFRESH": "1"}),
+            patch("firebase_migration_v2.initialize_firebase"),
+            patch.object(FirestoreMigration, "_load_existing_coordinates") as preload,
             patch(
                 "firebase_migration_v2.geocode_address_google",
                 return_value={"latitude": 38.91, "longitude": -77.01},
             ) as geocode_address,
         ):
+            migration = FirestoreMigration(None, PROJECT_ID)
+            preload.assert_not_called()
+            migration.preflight_geocoding([{"ID": "NEW-1", "ADDRESS": "120 1st St NE", "ZIP": "20002"}])
             result = migration._resolve_geocode(
                 "120 1st St NE",
                 "Washington",
@@ -310,6 +353,40 @@ class CoordinateReuseTests(TestCase):
 
         self.assertEqual(result["latitude"], 38.91)
         geocode_address.assert_called_once()
+
+    def test_preflight_misses_are_reported_without_another_lookup_and_units_are_separate(self) -> None:
+        for unit, result in (("#5", None), ("Apt 5", {"latitude": 39.08, "longitude": -77.15})):
+            row = {"ID": "A", "ADDRESS": f"Fort Lincoln, 3400 Banneker Dr, {unit}", "Quadrant": "NE"}
+            with (
+                self.subTest(unit=unit),
+                patch("firebase_migration_v2.initialize_firebase"),
+                patch.dict("os.environ", {"GEOCODING_FORCE_REFRESH": "1"}),
+                patch("firebase_migration_v2.geocode_address_google", return_value=result) as lookup,
+            ):
+                migration = FirestoreMigration(None, PROJECT_ID)
+                migration.preflight_geocoding([row])
+                profile = migration.transform_record(row, referral_form_records=[])
+                self.assertIsNone(profile["coordinates"])
+                self.assertEqual(profile["address"], "Fort Lincoln, 3400 Banneker Dr NE")
+                self.assertEqual(profile["address2"], unit)
+                self.assertEqual(migration.stats.failed_geocoding_records[0]["ID"], "A")
+                lookup.assert_called_once()
+
+    def test_request_urls_are_absent_from_logs_and_tracebacks(self) -> None:
+        with (
+            patch.dict("os.environ", {"GEOCODING_MAX_RETRIES": "1", "REACT_APP_GOOGLE_MAPS_API_KEY": "test-key"}),
+            patch("firebase_migration_v2.time.sleep"),
+            patch("firebase_migration_v2._paced_geocode_get", side_effect=requests.Timeout("url?key=test-key")),
+            self.assertLogs("firebase_migration_v2", level="INFO") as logs,
+        ):
+            try:
+                geocode_address_google("123 Main St")
+            except GeocodingServiceError:
+                trace = traceback.format_exc()
+            else:
+                self.fail("Timeout should stop geocoding")
+        self.assertIn("Timeout", trace)
+        self.assertNotIn("test-key", trace + "".join(logs.output))
 
     def test_reuses_cached_coordinate_for_new_client_at_known_address(self) -> None:
         migration = self._build_migration()

@@ -19,22 +19,14 @@ import math
 from threading import Lock
 # For spreadsheet ZIP fallback
 import pandas as pd
-from dotenv import load_dotenv
 from address_utils import (
 	build_dc_geocoding_address,
 	canonicalize_dc_street_address,
 	is_street_style_address,
+	street_prefix,
 )
 from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
 from client_dates import EASTERN, normalize_client_dates, to_calendar_date
-
-# Load environment variables from my-app/.env
-env_path = os.path.join(os.path.dirname(__file__), "..", "my-app", ".env")
-if os.path.exists(env_path):
-    load_dotenv(env_path)
-    print(f"✅ Loaded environment from {env_path}")
-else:
-    print(f"⚠️  Warning: .env file not found at {env_path}")
 
 # Install these dependencies:
 # pip install firebase-admin python-dateutil requests python-dotenv
@@ -276,7 +268,7 @@ def default_end_date_for_workbook(file_path: str) -> date:
 	workbook_year = re.search(
 		r"(?:JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|"
 		r"JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEP(?:TEMBER)?|OCT(?:OBER)?|"
-		r"NOV(?:EMBER)?|DEC(?:EMBER)?)[^0-9]*(\d{4})",
+		r"NOV(?:EMBER)?|DEC(?:EMBER)?)[^0-9]*(?:\d{1,2}[-_ ]?)?(20\d{2})(?!\d)",
 		os.path.basename(file_path),
 		re.IGNORECASE,
 	)
@@ -364,14 +356,13 @@ def geocode_address_google(full_address):
 	
 	Returns:
 		dict with 'latitude', 'longitude', and optionally 'zip_code' if found
-		None if geocoding fails
+		None for a definite no-match
 	"""
 	global GEOCODING_RETRY_ATTEMPTS, GEOCODING_RECOVERED_AFTER_RETRY, GEOCODING_FAILED_AFTER_RETRIES
 	# Try REACT_APP_GOOGLE_MAPS_API_KEY first (from .env), then GOOGLE_MAPS_API_KEY
 	api_key = os.getenv("REACT_APP_GOOGLE_MAPS_API_KEY") or os.getenv("GOOGLE_MAPS_API_KEY", "")
 	if not api_key:
-		logger.warning("Google Maps API key not found in environment; skipping geocoding")
-		return None
+		raise GeocodingServiceError("Google Maps API key not configured.")
 	
 	params = {
 		'address': full_address,
@@ -396,14 +387,14 @@ def geocode_address_google(full_address):
 				delay = base_delay_seconds * (2 ** (service_attempt - 1)) + random.uniform(0.0, 0.25)
 				logger.info(
 					f"Geocoding request retry {service_attempt}/{max_retries} for "
-					f"{full_address} (error={error}, waiting {delay:.2f}s)"
+					f"{full_address} (error={type(error).__name__}, waiting {delay:.2f}s)"
 				)
 				time.sleep(delay)
 				continue
 			GEOCODING_FAILED_AFTER_RETRIES += 1
 			raise GeocodingServiceError(
-				f"Google Maps Geocoding remained unavailable for {full_address}: {error}"
-			) from error
+				f"Google Maps Geocoding remained unavailable for {full_address}: {type(error).__name__}"
+			) from None
 
 		try:
 			if resp.status_code == 200:
@@ -533,8 +524,8 @@ def geocode_address_google(full_address):
 		except Exception as error:
 			GEOCODING_FAILED_AFTER_RETRIES += 1
 			raise GeocodingServiceError(
-				f"Unexpected geocoding error for {full_address}: {error}"
-			) from error
+				f"Unexpected geocoding error for {full_address}: {type(error).__name__}"
+			) from None
 
 def _valid_coordinates(value: Any) -> bool:
 	"""Return whether a stored coordinate pair is usable for client mapping."""
@@ -624,27 +615,13 @@ def _geocoding_source_from_row(
 		address_for_coords = raw_address[:quadrant_match.end()].strip()
 		remainder = raw_address[quadrant_match.end():].strip()
 	else:
-		named_building = re.match(
-			r"^(?:[^,\d]+,\s*)\d{1,5}[A-Za-z]?\s+\S",
-			raw_address,
-			flags=re.IGNORECASE,
+		prefix = street_prefix(raw_address)
+		suffix = re.compile(r",|\b(?:Apt|Apartment|Unit)\b|#", re.IGNORECASE).search(
+			raw_address, prefix.end() if prefix else 0
 		)
-		if named_building:
-			parts = re.split(
-				r"\b(?:Apt|Apartment|Unit|#)\b",
-				raw_address,
-				maxsplit=1,
-				flags=re.IGNORECASE,
-			)
-		else:
-			parts = re.split(
-				r",|\b(?:Apt|Apartment|Unit|#)\b",
-				raw_address,
-				maxsplit=1,
-				flags=re.IGNORECASE,
-			)
-		address_for_coords = parts[0].strip()
-		remainder = raw_address[len(parts[0]):].strip() if len(parts) > 1 else ""
+		end = suffix.start() if suffix else len(raw_address)
+		address_for_coords = raw_address[:end].strip()
+		remainder = raw_address[end:].strip()
 	address_for_coords = canonicalize_dc_street_address(
 		address_for_coords,
 		quadrant_value,
@@ -1827,7 +1804,7 @@ class FirestoreMigration:
 		collection_name: str = "clients",
 		referral_collection_name: str = REFERRAL_COLLECTION_NAME,
 		create_only: bool = False,
-		default_end_date: date = CLIENT_DEFAULT_END_DATE,
+		default_end_date: Optional[date] = CLIENT_DEFAULT_END_DATE,
 	):
 		if project_id != PROJECT_ID:
 			raise ValueError(
@@ -1847,11 +1824,12 @@ class FirestoreMigration:
 		self._progress_task = None
 		self._current_label = "Starting..."
 		self._live = None
-		self._geocode_cache: Dict[str, Dict[str, Any]] = {}
+		self._geocode_cache: Dict[str, Optional[Dict[str, Any]]] = {}
 		self._coordinates_by_id: Dict[str, Dict[str, Any]] = {}
 		self.db = initialize_firebase()
 		logger.info(f"Initialized Firestore client for project: {project_id}")
-		self._load_existing_coordinates()
+		if os.getenv("GEOCODING_FORCE_REFRESH", "").strip().lower() not in {"1", "true", "yes"}:
+			self._load_existing_coordinates()
 
 	def _cache_existing_coordinates(self, snapshot, *, prefer_existing: bool) -> None:
 		"""Cache valid coordinates from a Firestore client document."""
@@ -1908,17 +1886,11 @@ class FirestoreMigration:
 		"""Reuse a coordinate for an unchanged address or geocode and cache it."""
 		if not is_street_style_address(address):
 			return None
-		force_refresh = os.getenv("GEOCODING_FORCE_REFRESH", "").strip().lower() in {
-			"1",
-			"true",
-			"yes",
-		}
 		address_key = _coordinate_lookup_key(address, city, state, zip_code)
 		existing = getattr(self, "_coordinates_by_id", {}).get(str(client_id), {})
 		existing_coordinates = [existing.get("latitude"), existing.get("longitude")]
 		if (
-			not force_refresh
-			and existing.get("address_key") == address_key
+			existing.get("address_key") == address_key
 			and _valid_coordinates(existing_coordinates)
 		):
 			return existing
@@ -1930,19 +1902,15 @@ class FirestoreMigration:
 			if cached
 			else None
 		)
-		if not force_refresh and cached and _valid_coordinates(cached_coordinates):
+		if address_key in cache and (cached is None or _valid_coordinates(cached_coordinates)):
 			return cached
 
 		result = geocode_address_google(
 			build_dc_geocoding_address(address, "", city, state, zip_code)
 		)
-		if not result:
-			return None
-		if not _valid_coordinates([result.get("latitude"), result.get("longitude")]):
-			raise GeocodingServiceError(
-				f"Google Maps returned coordinates outside the DC area for "
-				f"{address}: {result}"
-			)
+		if result is not None and not _valid_coordinates([result.get("latitude"), result.get("longitude")]):
+			logger.warning("Ignoring unusable or out-of-area geocode for %s", address)
+			result = None
 		cache[address_key] = result
 		return result
 
@@ -2280,11 +2248,11 @@ class FirestoreMigration:
 		# If there is no explicit APT column value, try to extract an
 		# apartment/unit suffix from the remainder of the ADDRESS field.
 		if not apt_from_col and remainder:
-			m = re.search(r"\b(Apt|Apartment|Unit|#)\b\s*(.*)", remainder, flags=re.IGNORECASE)
+			m = re.search(r"(\b(?:Apt|Apartment|Unit)\b|#)\s*(.*)", remainder, flags=re.IGNORECASE)
 			if m:
 				label = m.group(1)
 				rest = m.group(2).strip()
-				apt_from_address = f"{label} {rest}".strip() if rest else label
+				apt_from_address = f"#{rest}" if label == "#" else f"{label} {rest}".strip()
 		address = address_for_coords
 
 		# --- Use Google Maps API for geocoding and ZIP extraction ---
