@@ -25,15 +25,17 @@ class DeleteRouteDataTests(TestCase):
     prompt.assert_not_called()
     self.assertIn("Route-data deletion is disabled", console.print.call_args.args[0])
 
-  def test_plain_yes_aborts_full_etl_route_deletion(self) -> None:
+  def test_plain_yes_preserves_route_data_and_continues(self) -> None:
     with patch("builtins.input", return_value="yes"):
-      with self.assertRaisesRegex(RuntimeError, "Full ETL cancelled"):
-        pipeline._prompt_delete_routes(Mock())
+      result = pipeline._prompt_delete_routes(Mock())
 
-  def test_blank_response_aborts_full_etl_route_deletion(self) -> None:
+    self.assertFalse(result)
+
+  def test_blank_response_preserves_route_data_and_continues(self) -> None:
     with patch("builtins.input", return_value=""):
-      with self.assertRaisesRegex(RuntimeError, "Full ETL cancelled"):
-        pipeline._prompt_delete_routes(Mock())
+      result = pipeline._prompt_delete_routes(Mock())
+
+    self.assertFalse(result)
 
   def test_exact_full_etl_phrase_enables_route_deletion(self) -> None:
     with patch("builtins.input", return_value=pipeline.ROUTE_DELETE_CONFIRMATION):
@@ -79,6 +81,29 @@ class DeleteRouteDataTests(TestCase):
       pipeline.main()
 
     delete_route_data.assert_called_once()
+
+  def test_main_preserves_route_data_without_explicit_confirmation(self) -> None:
+    migration_stats = SimpleNamespace(
+      total_records=10,
+      skipped_inactive=1,
+      skipped_duplicates=1,
+      failed_imports=0,
+      successful_imports=8,
+    )
+
+    with (
+      patch.dict("os.environ", {"MIGRATION_LIMIT_RECORDS": ""}),
+      patch.object(pipeline, "_prompt_delete_routes", return_value=False),
+      patch.object(pipeline.firebase_migration_v2, "main", return_value=migration_stats),
+      patch.object(pipeline.prune_temp_referrals_no_contact, "main"),
+      patch.object(pipeline.cleanup_temp_referrals_name_from_org, "main"),
+      patch.object(pipeline.promote_temp_clients_and_referrals, "main"),
+      patch.object(pipeline, "_delete_route_data") as delete_route_data,
+      patch.object(pipeline, "rprint"),
+    ):
+      pipeline.main()
+
+    delete_route_data.assert_not_called()
 
 
 class CleanMasterTagsTests(TestCase):

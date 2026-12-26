@@ -130,9 +130,10 @@ the completed spreadsheet-derived load.
 Day One does **not** mean deleting the entire Firestore database. Collections
 created and maintained by the application that have no authoritative source in
 the spreadsheets are preserved. This includes drivers, users, and delivery-limit
-settings. A full replacement ETL requires the exact
-`DELETE FULL ETL ROUTE DATA` confirmation and then clears historical `events`,
-`clusters`, and all master client tags except `Saturday Delivery` and
+settings. Historical `events` and `clusters` are preserved by default. To
+explicitly delete them after a successful full replacement, enter the exact
+`DELETE FULL ETL ROUTE DATA` confirmation at the optional route-cleanup prompt.
+The ETL still cleans master client tags to `Saturday Delivery` and
 `TEFAPOnFile`.
 
 | Collection | Recommendation |
@@ -312,7 +313,8 @@ Remove-Item Env:\MIGRATION_LIMIT_RECORDS -ErrorAction SilentlyContinue
 - ⚠️  **REPLACES SPREADSHEET-OWNED DATA:** Rebuilds `client-profile2` and `referral` from the completed temp collections
 - ✅ Removes stale `client-profile2` and `referral` documents that are absent from the completed Day One load
 - ✅ Preserves unrelated app-owned collections such as `Drivers2`, `users`, `limits`, and `dailyLimits`
-- ⚠️ Removes `events`, `clusters`, and non-ETL master tag metadata after exact full-ETL confirmation
+- ✅ Preserves `events` and `clusters` unless the exact optional deletion phrase is entered
+- ⚠️ Removes non-ETL master tag metadata after successful promotion
 - ✅ Temp collections deleted
 - **Cost:** ~$15.75 for geocoding, plus Firestore operations from ETL + promotion
 
@@ -343,9 +345,10 @@ npm run etl
 
 **Important Notes:**
 - Options 3, 4, and 5 replace spreadsheet-owned production data in `client-profile2` and `referral`; they do not clear unrelated app-owned collections
-- A full replacement ETL requires the exact `DELETE FULL ETL ROUTE DATA` phrase and clears `events`, `clusters`, and all client/master tags except `Saturday Delivery` and `TEFAPOnFile`
+- A full replacement ETL preserves `events` and `clusters` by default; typing the exact `DELETE FULL ETL ROUTE DATA` phrase is required only when explicitly clearing route history
+- Master/client tags are cleaned to `Saturday Delivery` and `TEFAPOnFile`
 - The legacy Reports-page HFA metric is not populated by this Day One ETL; its result is expected to be zero after tag cleanup
-- Deleting `events` and `clusters` is a separate full-ETL choice that requires the exact confirmation phrase `DELETE FULL ETL ROUTE DATA`
+- Deleting `events` and `clusters` is optional and requires the exact confirmation phrase `DELETE FULL ETL ROUTE DATA`; blank or any other response preserves them and continues the ETL
 - Always backup `client-profile2`, `referral`, the `tags` metadata document, `events`, and `clusters` before promoting
 - Review `temp-profile2` and `temp-referral` in Firestore console after Option 1/2
 - Environment variable `MIGRATION_LIMIT_RECORDS` persists for entire terminal session
