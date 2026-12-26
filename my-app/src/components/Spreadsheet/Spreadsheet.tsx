@@ -87,6 +87,7 @@ import type { ClientDeliverySummary } from "../../utils/lastDeliveryDate";
 import { formatAddressWithQuadrantAndUnit } from "../../utils/addressFormat";
 import { useTagColors } from "../../context/TagColorContext";
 import { getReadableTagTextColor, getTagColor, TagColorMap } from "../../utils/tagColors";
+import { useCompleteSort } from "./sortPagination";
 import { isTefapCertValid } from "../../utils/tefapCert";
 
 const addablePropertyKeyLabelMap: Record<string, string> = {
@@ -418,21 +419,22 @@ const Spreadsheet: React.FC = () => {
     direction: "asc" | "desc" | null;
   }>({ key: "fullname", direction: "asc" });
 
-  // Sorting handler
+  const [forceRerender, setForceRerender] = useState(0);
+  const virtuosoRef = React.useRef<any>(null);
+  const { clients, loading, loadingMore, hasMore, error, refresh, loadMore, loadAllRemaining } =
+    useClientData();
+  const [userSorted, setUserSorted] = useState(false);
+  useCompleteSort(userSorted, hasMore, loading || loadingMore, error, loadAllRemaining);
   const handleSort = (key: string) => {
+    setUserSorted(true);
     setSortConfig((prev) => {
       if (prev.key === key) {
-        // Toggle direction only between asc and desc
         if (prev.direction === "asc") return { key, direction: "desc" };
         return { key, direction: "asc" };
       }
       return { key, direction: "asc" };
     });
   };
-  const [forceRerender, setForceRerender] = useState(0);
-  const virtuosoRef = React.useRef<any>(null);
-  const { clients, loading, loadingMore, hasMore, error, refresh, loadMore, loadAllRemaining } =
-    useClientData();
   const { showError, showSuccess, showWarning } = useNotifications();
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");

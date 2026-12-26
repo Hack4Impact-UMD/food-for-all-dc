@@ -9,16 +9,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-import firebase_admin
 import requests
-from firebase_admin import credentials, firestore
 
 from address_utils import build_dc_geocoding_address, is_street_style_address
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CREDENTIALS = ROOT / "ETL" / "food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json"
-DEFAULT_ENV_FILE = ROOT / "my-app" / ".env"
 GEOCODING_URL = "https://maps.googleapis.com/maps/api/geocode/json"
 CSV_FIELDNAMES = [
     "client_id",
@@ -39,17 +35,6 @@ CSV_FIELDNAMES = [
     "geocode_status",
     "geocode_error",
 ]
-
-
-def load_env_file(path: Path) -> None:
-    if not path.exists():
-        return
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        name, value = line.split("=", 1)
-        os.environ.setdefault(name.strip(), value.strip().strip('"').strip("'"))
 
 
 def normalize_coordinates(value: Any) -> Optional[tuple[float, float]]:
@@ -180,7 +165,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--threshold-meters", type=finite_non_negative_float, default=250.0)
     parser.add_argument("--request-delay", type=float, default=0.1)
     parser.add_argument("--collection", default="client-profile2")
-    parser.add_argument("--credentials", type=Path, default=DEFAULT_CREDENTIALS)
+    parser.add_argument("--credentials", type=Path)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "ETL" / "audit_reports")
     parser.add_argument("--seed-report", type=Path)
     return parser.parse_args()
@@ -188,14 +173,14 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    load_env_file(DEFAULT_ENV_FILE)
+    from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
+
     api_key = os.getenv("REACT_APP_GOOGLE_MAPS_API_KEY") or os.getenv("GOOGLE_MAPS_API_KEY")
     if not api_key:
         raise RuntimeError("Google Maps API key is not configured.")
 
-    if not firebase_admin._apps:
-        firebase_admin.initialize_app(credentials.Certificate(str(args.credentials)))
-    database = firestore.client()
+    print(f"Target Firebase project: {PROJECT_ID}")
+    database = initialize_firebase(str(args.credentials) if args.credentials else SERVICE_ACCOUNT_PATH)
     profiles = list(database.collection(args.collection).stream())
     cache = load_geocode_cache(args.seed_report)
     api_request_count = 0

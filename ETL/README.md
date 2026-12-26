@@ -51,13 +51,16 @@ The root `.gitignore` intentionally ignores `ETL/*/` so generated subfolders sta
 
 The ETL scripts authenticate to Firestore using a Firebase Admin SDK service-account key file.
 
-Current expected path in scripts:
+The ETL target is centralized in `ETL/etl_config.py`:
 
-- `ETL/food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json`
+- Default Firebase project: `food-for-all-dc-ffa`
+- Default credentials: Google Application Default Credentials
+- Optional service account override: `ETL_FIREBASE_SERVICE_ACCOUNT_PATH`
+- The ETL reads `my-app/.env` before selecting the Firebase target and credentials. Shell variables take precedence.
 
 What this file is used for:
 
-- Allows Python ETL scripts to connect to your Firebase/Firestore project.
+- Allows Python ETL scripts to connect to the confirmed Firebase/Firestore project.
 - Required for reads/writes in `temp-profile2`, `temp-referral`, `client-profile2`, and `referral`.
 
 How to create your own service-account key:
@@ -70,9 +73,10 @@ How to create your own service-account key:
 
 File naming options:
 
-- Easiest: rename your downloaded file to exactly:
-  - `food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json`
-- Or keep your own filename and update the `SERVICE_ACCOUNT_PATH` constant in ETL scripts that use it.
+- Place the key outside committed source and set:
+  - `$env:ETL_FIREBASE_SERVICE_ACCOUNT_PATH = "C:\path\to\service-account.json"`
+- Override the target only when intentionally testing another project:
+  - `$env:ETL_FIREBASE_PROJECT_ID = "food-for-all-dc-ffa"`
 
 Security requirements:
 
@@ -83,7 +87,7 @@ Security requirements:
 
 ### 2. Place the required Excel files
 
-- `FFA_CLIENT_DATABASE_JULY2026.xlsx`: The main client database exported from Google Sheets as an Excel file.
+- `FFA_CLIENT_DATABASE_DEC2026.xlsx`: The main client database exported from Google Sheets as an Excel file.
 - `Client Referral Form v.3_20_24 (Responses).xlsx`: Referral/case worker form responses exported from Google Sheets as an Excel file.
 
 **Note:** Download/export the Google Sheets as `.xlsx` files and place
@@ -104,10 +108,10 @@ For each sheet:
 1. Open the Google Sheet.
 2. Click `File` -> `Download` -> `Microsoft Excel (.xlsx)`.
 3. Save the files with these exact names:
-   - `FFA_CLIENT_DATABASE_JULY2026.xlsx`
+   - `FFA_CLIENT_DATABASE_DEC2026.xlsx`
    - `Client Referral Form v.3_20_24 (Responses).xlsx`
 4. Move both files into the `ETL` folder:
-   - `food-for-all-dc/ETL/FFA_CLIENT_DATABASE_JULY2026.xlsx`
+   - `food-for-all-dc/ETL/FFA_CLIENT_DATABASE_DEC2026.xlsx`
    - `food-for-all-dc/ETL/Client Referral Form v.3_20_24 (Responses).xlsx`
 
 The ETL script expects those names and locations.
@@ -126,10 +130,12 @@ the completed spreadsheet-derived load.
 
 Day One does **not** mean deleting the entire Firestore database. Collections
 created and maintained by the application that have no authoritative source in
-the spreadsheets are preserved. This includes drivers, users, tags, and
-delivery-limit settings. Historical route data is also preserved by default;
-`events` and `clusters` can be cleared together only through the separate,
-explicit full-ETL route-deletion confirmation.
+the spreadsheets are preserved. This includes drivers, users, and delivery-limit
+settings. Historical `events` and `clusters` are preserved by default. To
+explicitly delete them after a successful full replacement, enter the exact
+`DELETE FULL ETL ROUTE DATA` confirmation at the optional route-cleanup prompt.
+The ETL still cleans master client tags to `Saturday Delivery` and
+`TEFAPOnFile`.
 
 | Collection | Recommendation |
 |------------|----------------|
@@ -137,11 +143,11 @@ explicit full-ETL route-deletion confirmation.
 | `temp-referral` | Clear and rebuild as staging referral/case-worker data. |
 | `client-profile2` | Replace from the completed `temp-profile2` Day One load. |
 | `referral` | Replace from the completed `temp-referral` Day One load. |
-| `events` | Preserve by default. Delete only when intentionally resetting all route history during a full ETL. |
-| `clusters` | Preserve by default. If route history is reset, delete with `events` so assignments cannot outlive their events. |
+| `events` | Preserve unless route deletion is explicitly requested. |
+| `clusters` | Preserve unless route deletion is explicitly requested. |
 | `Drivers2` | Preserve. Driver records are maintained in the app and cannot be rebuilt from the spreadsheet data used by ETL. |
 | `users` | Preserve. User accounts and roles are maintained by the app and authentication system. |
-| `tags` | Preserve. The master tag list is maintained by the app. |
+| `tags` | Clean to `Saturday Delivery` and `TEFAPOnFile`; remove obsolete color entries. |
 | `limits` | Preserve. Weekly delivery limits are app configuration. |
 | `dailyLimits` | Preserve. Date-specific delivery limits are app configuration. |
 | `clients` | Leave untouched. This appears to be a legacy collection and is not managed by the full ETL. |
@@ -307,8 +313,9 @@ Remove-Item Env:\MIGRATION_LIMIT_RECORDS -ErrorAction SilentlyContinue
 **Result:**
 - ⚠️  **REPLACES SPREADSHEET-OWNED DATA:** Rebuilds `client-profile2` and `referral` from the completed temp collections
 - ✅ Removes stale `client-profile2` and `referral` documents that are absent from the completed Day One load
-- ✅ Preserves app-owned collections such as `Drivers2`, `users`, `tags`, `limits`, and `dailyLimits`
-- ✅ Preserves `events` and `clusters` unless the operator enters the exact full-ETL route-deletion confirmation
+- ✅ Preserves unrelated app-owned collections such as `Drivers2`, `users`, `limits`, and `dailyLimits`
+- ✅ Preserves `events` and `clusters` unless the exact optional deletion phrase is entered
+- ⚠️ Removes non-ETL master tag metadata after successful promotion
 - ✅ Temp collections deleted
 - **Cost:** ~$15.75 for geocoding, plus Firestore operations from ETL + promotion
 
@@ -339,8 +346,14 @@ npm run etl
 
 **Important Notes:**
 - Options 3, 4, and 5 replace spreadsheet-owned production data in `client-profile2` and `referral`; they do not clear unrelated app-owned collections
-- Deleting `events` and `clusters` is a separate full-ETL choice that requires the exact confirmation phrase `DELETE FULL ETL ROUTE DATA`
-- Always backup production collections before promoting
+- A full replacement ETL preserves `events` and `clusters` by default; typing the exact `DELETE FULL ETL ROUTE DATA` phrase is required only when explicitly clearing route history
+- Set `GEOCODING_FORCE_REFRESH=1` for a run when valid-but-wrong cached coordinates must be rechecked against Google
+- Master/client tags are cleaned to `Saturday Delivery` and `TEFAPOnFile`
+- Reports still count `HFA` (Healthy Food Access) and `FAM` (Food as Medicine) by client tag. Both counts will be zero after a full replacement because neither tag is imported. This does not mean no clients received those services.
+- Add-only files can use any filename if all selected rows have valid end dates. Otherwise include the month and year (e.g. `DEC152026`); the fallback is December 31 of the following year.
+- Unmatched and out-of-area addresses import without coordinates and appear in the full ETL failed geocoding report. Quota and service errors still stop the import.
+- Deleting `events` and `clusters` is optional and requires the exact confirmation phrase `DELETE FULL ETL ROUTE DATA`; blank or any other response preserves them and continues the ETL
+- Always backup `client-profile2`, `referral`, the `tags` metadata document, `events`, and `clusters` before promoting
 - Review `temp-profile2` and `temp-referral` in Firestore console after Option 1/2
 - Environment variable `MIGRATION_LIMIT_RECORDS` persists for entire terminal session
 
@@ -348,7 +361,7 @@ npm run etl
 
 
 ## Required Excel Files
-- `FFA_CLIENT_DATABASE_JULY2026.xlsx`: The main client database exported from Google Sheets as an Excel file.
+- `FFA_CLIENT_DATABASE_DEC2026.xlsx`: The main client database exported from Google Sheets as an Excel file.
 - `Client Referral Form v.3_20_24 (Responses).xlsx`: Referral/case worker form responses exported from Google Sheets as an Excel file.
 
 **Note:** You must download/export the Google Sheets as `.xlsx` files and place them in this folder before running the ETL.
@@ -356,7 +369,12 @@ npm run etl
 ## Data Mapping
 Below is the current mapping used by `ETL/firebase_migration_v2.py` for the new spreadsheet format.
 
-### FFA_CLIENT_DATABASE_JULY2026.xlsx (sheet: `Current Deliveries`) -> `client-profile2`
+### FFA_CLIENT_DATABASE_DEC2026.xlsx (sheet: `Current Deliveries`) -> `client-profile2`
+
+The import finds the `SATURDAY CLIENTS BELOW HERE` marker and the repeated
+client header by text. Spacer rows are ignored, the repeated header is skipped,
+and all subsequent client rows are tagged `Saturday Delivery`. The migration
+fails rather than guessing if either expected marker is missing.
 
 | Excel Column(s) | Firestore Field |
 |-----------------|-----------------|
@@ -383,7 +401,7 @@ Below is the current mapping used by `ETL/firebase_migration_v2.py` for the new 
 | `Language` | `language` |
 | `StartDate_database` or `StartDate_referral` or `Start Date` | `startDate` (Timestamp) |
 | `EndDate` or `End Date` (defaulted/validated by ETL) | `endDate` (Timestamp) |
-| `TEFAP_FY25` / `TEFAP FY25` / `TEFAP FY26` | `tefapCertDate` (Timestamp for 2026-03-15 when true, `null` when false), legacy `tefapCert`, and `tags` (`TEFAPOnFile`) |
+| `TEFAP FY27` / `TEFAP_FY27` | `tefapCertDate` (Timestamp for 2027-09-30 when true, `null` when false), legacy `tefapCert`, and `tags` (`TEFAPOnFile`) |
 | `Active` and date-window logic | `activeStatus` |
 
 #### Date handling
@@ -431,7 +449,7 @@ Large ETL runs can hit `OVER_QUERY_LIMIT` if the Geocoding API daily quota is to
 Before a full ETL run:
 
 1. Open the Geocoding quota page for this project:
-  - https://console.cloud.google.com/apis/api/geocoding-backend.googleapis.com/quotas?project=food-for-all-dc-caf23
+  - https://console.cloud.google.com/apis/api/geocoding-backend.googleapis.com/quotas?project=food-for-all-dc-ffa
 2. Select **v3 requests per day**.
 3. Click **Edit** and temporarily raise the daily limit high enough for the run.
 4. Save changes, wait 1-2 minutes, then start ETL.

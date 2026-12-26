@@ -97,3 +97,28 @@ describe("FilterValueInput date values", () => {
   });
 
 });
+
+describe("FilterValueInput tag values", () => {
+  it("does not offer stale tags found in client documents", async () => {
+    render(
+      <FilterValueInput
+        id="tag-filter"
+        fieldDef={{ field: "tags", label: "Tags", type: "textList" }}
+        operator="array-contains"
+        value=""
+        onChange={jest.fn()}
+        tagOptions={["Saturday Delivery", "TEFAPOnFile"]}
+        referralOrgOptions={[]}
+        driverOptions={[]}
+        fieldOptions={["FAM", "HFA", "Saturday Delivery", "TEFAPOnFile"]}
+      />
+    );
+
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Value" }));
+
+    expect(await screen.findByRole("option", { name: "Saturday Delivery" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "TEFAPOnFile" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "FAM" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "HFA" })).toBeNull();
+  });
+});

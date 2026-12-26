@@ -16,18 +16,21 @@ Pipeline steps (in order):
      "referral".
    - Copy all docs from "temp-profile2" -> "client-profile2" and
      from "temp-referral" -> "referral" using the same IDs.
+   - Remove non-ETL tags from client tag metadata, retaining only
+     "Saturday Delivery" and "TEFAPOnFile".
    - Delete all docs from the sandbox collections.
-5. If route-data deletion was selected before the pipeline started,
-   delete all documents from both "events" and "clusters" so saved
-   cluster assignments cannot outlive their source delivery events.
+5. Preserve existing documents in "events" and "clusters" unless the
+   operator explicitly enters the route-data deletion confirmation phrase.
 
 **WARNING: FINAL STEP IS DESTRUCTIVE**
 
 - The last step permanently deletes all existing documents in
   "client-profile2" and "referral" and replaces them with the sandbox
   data.
-- If route-data deletion is selected, the final cleanup also permanently
-  deletes all documents in both "events" and "clusters".
+- Master client tags are cleaned to "Saturday Delivery" and
+  "TEFAPOnFile"; obsolete tag-color entries are removed.
+- If explicitly requested, the final cleanup permanently deletes all
+  documents in both "events" and "clusters". Otherwise they are preserved.
 - Use this only after you have validated the sandbox output of
   firebase_migration_v2 and are ready to refresh production.
 
@@ -50,6 +53,7 @@ import firebase_migration_v2
 import prune_temp_referrals_no_contact
 import cleanup_temp_referrals_name_from_org
 import promote_temp_clients_and_referrals
+from etl_config import PROJECT_ID
 
 
 ROUTE_EVENTS_COLLECTION = "events"
@@ -59,7 +63,7 @@ ROUTE_DELETE_CONFIRMATION = "DELETE FULL ETL ROUTE DATA"
 
 
 def _prompt_delete_routes(console: Console, *, add_only: bool = False) -> bool:
-  """Ask about route deletion only for a full replacement ETL run."""
+  """Return whether the operator explicitly opted into route-data deletion."""
   if add_only:
     console.print(
       "\n[bold green]Add-only mode:[/bold green] Existing production data in "
@@ -70,21 +74,26 @@ def _prompt_delete_routes(console: Console, *, add_only: bool = False) -> bool:
     return False
 
   console.print(
-    "\n[bold red]FULL ETL ONLY:[/bold red] Optionally delete all production route data in "
+    f"\n[bold red]FULL ETL TARGET: {PROJECT_ID}[/bold red]"
+  )
+  console.print(
+    "[bold yellow]OPTIONAL FULL ETL CLEANUP:[/bold yellow] Existing route data in "
     f"[bold]{ROUTE_EVENTS_COLLECTION}[/bold] and "
-    f"[bold]{ROUTE_CLUSTERS_COLLECTION}[/bold]?"
+    f"[bold]{ROUTE_CLUSTERS_COLLECTION}[/bold] will be preserved unless you "
+    "explicitly request deletion."
   )
   console.print(
     "[yellow]Do not delete this data when adding selected new workbook rows. "
     "Exit this full ETL and use add_client_rows.py for add-only imports.[/yellow]"
   )
   console.print(
-    "[dim]For a full replacement ETL only, type "
+    "[dim]To delete existing route data after promotion, type "
     f"'[bold]{ROUTE_DELETE_CONFIRMATION}[/bold]' exactly. "
-    "Any other response keeps route events and clusters.[/dim]"
+    "Press Enter or enter anything else to preserve route data and continue "
+    "the ETL.[/dim]"
   )
   response = input(
-    "FULL ETL route-data deletion confirmation (default: keep): "
+    "Optional route-data deletion confirmation: "
   ).strip()
   return response == ROUTE_DELETE_CONFIRMATION
 
@@ -117,8 +126,9 @@ def main() -> None:
 
   rprint(Panel.fit("🚀 [bold]Food For All DC ETL[/bold]", subtitle="temp → cleaned → production"))
 
-  delete_routes_after_promotion = _prompt_delete_routes(console)
-  if delete_routes_after_promotion:
+  promote_temp_clients_and_referrals._confirm_target()
+  delete_routes = _prompt_delete_routes(console)
+  if delete_routes:
     rprint(
       "[yellow]ℹ️ Route events and clusters will be deleted as the final step "
       "after successful promotion from "
@@ -127,9 +137,7 @@ def main() -> None:
     )
   else:
     rprint(
-      "[cyan]ℹ️ Route events and clusters will be kept. "
-      f"No changes will be made to [bold]{ROUTE_EVENTS_COLLECTION}[/bold] or "
-      f"[bold]{ROUTE_CLUSTERS_COLLECTION}[/bold].[/cyan]\n"
+      "[green]ℹ️ Existing route events and clusters will be preserved.[/green]\n"
     )
 
   rprint("[cyan]Step 1/4[/cyan] ▶️ ETL into [bold]temp-profile2[/bold] / [bold]temp-referral[/bold]...")
@@ -163,9 +171,9 @@ def main() -> None:
   rprint("[green]✅ Completed[/green] cleanup_temp_referrals_name_from_org.\n")
 
   rprint("[cyan]Step 4/4[/cyan] 🔁 Promoting sandbox clients/referrals into production collections...")
-  promote_temp_clients_and_referrals.main()
+  promote_temp_clients_and_referrals.main(skip_target_confirmation=True)
 
-  if delete_routes_after_promotion:
+  if delete_routes:
     rprint(
       "[yellow]🗑️ Deleting production route data from "
       f"[bold]{ROUTE_EVENTS_COLLECTION}[/bold] and "
@@ -173,11 +181,7 @@ def main() -> None:
     )
     _delete_route_data(console)
   else:
-    rprint(
-      "[cyan]ℹ️ Final step: kept "
-      f"[bold]{ROUTE_EVENTS_COLLECTION}[/bold] and "
-      f"[bold]{ROUTE_CLUSTERS_COLLECTION}[/bold].[/cyan]"
-    )
+    rprint("[green]✅ Preserved existing production route data.[/green]")
 
   rprint("[bold green]🎉 Full ETL + cleanup + promotion pipeline completed.[/bold green]")
 

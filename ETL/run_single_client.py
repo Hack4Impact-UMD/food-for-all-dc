@@ -12,6 +12,7 @@ from typing import List, Dict, Any
 
 import pandas as pd
 
+from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH
 from firebase_migration_v2 import (
     CLIENT_COLLECTION_NAME,
     CLIENT_DATABASE_FILE_PATH,
@@ -20,10 +21,6 @@ from firebase_migration_v2 import (
     normalize_client_database_dataframe,
 )
 
-SERVICE_ACCOUNT_PATH = os.path.join(
-    "ETL", "food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json"
-)
-PROJECT_ID = "food-for-all-dc-caf23"
 EXCEL_FILE_PATH = CLIENT_DATABASE_FILE_PATH
 EXCEL_SHEET_NAME = CLIENT_DATABASE_SHEET_NAME
 

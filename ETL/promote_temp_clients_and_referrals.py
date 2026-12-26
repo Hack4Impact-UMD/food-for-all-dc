@@ -33,19 +33,18 @@ import os
 import logging
 from typing import Set
 
-import firebase_admin
-from firebase_admin import credentials, firestore
+from firebase_admin import firestore
+from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
 
-
-SERVICE_ACCOUNT_PATH = os.path.join(
-    "ETL", "food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json"
-)
-PROJECT_ID = "food-for-all-dc-caf23"
 
 PROD_CLIENTS_COLLECTION = "client-profile2"
 PROD_REFERRAL_COLLECTION = "referral"
 TEMP_CLIENTS_COLLECTION = "temp-profile2"
 TEMP_REFERRAL_COLLECTION = "temp-referral"
+TAGS_COLLECTION = "tags"
+ALLOWED_CLIENT_TAGS = ("Saturday Delivery", "TEFAPOnFile")
+PRODUCTION_ONLY_DELETE_CONFIRMATION = "DELETE PRODUCTION-ONLY CLIENTS"
+TARGET_CONFIRMATION = f"PROMOTE TO {PROJECT_ID}"
 
 
 # Per-step error log configuration for this ETL phase.
@@ -74,11 +73,7 @@ if not _has_step_handler:
 def _init_firestore() -> firestore.Client:
     """Initialize Firebase Admin SDK and return a Firestore client."""
 
-    if not firebase_admin._apps:
-        cred = credentials.Certificate(SERVICE_ACCOUNT_PATH)
-        firebase_admin.initialize_app(cred, {"projectId": PROJECT_ID})
-
-    return firestore.client()
+    return initialize_firebase()
 
 
 def _delete_all_docs(db: firestore.Client, collection_name: str) -> int:
@@ -213,6 +208,78 @@ def _delete_docs_not_in_ids(
     return deleted
 
 
+def _clean_master_tags(db: firestore.Client) -> int:
+    """Restrict the app's master tag metadata to ETL-owned client tags."""
+    allowed = set(ALLOWED_CLIENT_TAGS)
+    updated = 0
+    for snapshot in db.collection(TAGS_COLLECTION).stream():
+        data = snapshot.to_dict() or {}
+        tags = list(ALLOWED_CLIENT_TAGS)
+        tag_colors = {
+            tag: color
+            for tag, color in (data.get("tagColors") or {}).items()
+            if tag in allowed
+        }
+        if data.get("tags") != tags or data.get("tagColors", {}) != tag_colors:
+            snapshot.reference.set(
+                {
+                    **data,
+                    "tags": tags,
+                    "tagColors": tag_colors,
+                }
+            )
+            updated += 1
+    return updated
+
+
+def _confirm_production_only_client_removals(
+    db: firestore.Client,
+    temp_client_ids: set[str],
+) -> None:
+    """Require explicit approval before deleting app-created client records."""
+    production_ids = {
+        snapshot.id for snapshot in db.collection(PROD_CLIENTS_COLLECTION).stream()
+    }
+    production_only_ids = sorted(production_ids - temp_client_ids)
+    if not production_only_ids:
+        return
+
+    print(
+        f"⚠️ {len(production_only_ids)} production-only client document(s) are absent "
+        "from the workbook-derived staging set."
+    )
+    print("First affected IDs:", ", ".join(production_only_ids[:25]))
+    for attempt in range(3):
+        response = input(
+            f"Type {PRODUCTION_ONLY_DELETE_CONFIRMATION} to delete them during promotion "
+            f"or press Enter to cancel (attempt {attempt + 1}/3): "
+        ).strip()
+        if response == PRODUCTION_ONLY_DELETE_CONFIRMATION:
+            return
+        if not response or response.lower() in {"no", "n", "cancel"}:
+            break
+        print("Confirmation did not match.")
+    raise RuntimeError(
+        "Promotion cancelled: production-only client removals were not confirmed."
+    )
+
+
+def _confirm_target() -> None:
+    """Require explicit target confirmation, retrying simple typos."""
+    print(f"Target Firebase project: {PROJECT_ID}")
+    for attempt in range(3):
+        response = input(
+            f"Type {TARGET_CONFIRMATION} to promote into this project: "
+        ).strip()
+        if response == TARGET_CONFIRMATION:
+            return
+        print(
+            f"Confirmation did not match {TARGET_CONFIRMATION!r}. "
+            f"Try again ({attempt + 1}/3)."
+        )
+    raise RuntimeError(f"Promotion cancelled for target project {PROJECT_ID}.")
+
+
 def _run() -> None:
     db = _init_firestore()
 
@@ -225,30 +292,37 @@ def _run() -> None:
     print(f"  📁 {TEMP_REFERRAL_COLLECTION}: {temp_referrals_count} docs")
     print()
 
+    temp_client_ids = {snap.id for snap in db.collection(TEMP_CLIENTS_COLLECTION).stream()}
+    _confirm_production_only_client_removals(db, temp_client_ids)
+
     # 1. Copy sandbox docs into production collections using the same IDs.
-    print("🔁 Step 1/3: Copy sandbox docs into production collections...")
+    print("🔁 Step 1/4: Copy sandbox docs into production collections...")
     _copy_collection(db, TEMP_CLIENTS_COLLECTION, PROD_CLIENTS_COLLECTION)
     _copy_collection(db, TEMP_REFERRAL_COLLECTION, PROD_REFERRAL_COLLECTION)
     print()
 
     # 2. Remove stale production docs after all replacement writes succeed.
-    print("🧹 Step 2/3: Delete stale production docs (client-profile2, referral)...")
-    temp_client_ids = {snap.id for snap in db.collection(TEMP_CLIENTS_COLLECTION).stream()}
+    print("🧹 Step 2/4: Delete stale production docs (client-profile2, referral)...")
     temp_referral_ids = {snap.id for snap in db.collection(TEMP_REFERRAL_COLLECTION).stream()}
     _delete_docs_not_in_ids(db, PROD_CLIENTS_COLLECTION, temp_client_ids)
     _delete_docs_not_in_ids(db, PROD_REFERRAL_COLLECTION, temp_referral_ids)
     print()
 
-    # 3. Optionally, clear sandbox collections so there is no confusion
+    print("🧹 Step 3/4: Clean master client tags...")
+    cleaned_tag_docs = _clean_master_tags(db)
+    print(f"✅ Cleaned {cleaned_tag_docs} master tag document(s).")
+    print()
+
+    # 4. Optionally, clear sandbox collections so there is no confusion
     # between old and new.
-    print("🧹 Step 3/3: Delete sandbox docs from temp-profile2 and temp-referral...")
+    print("🧹 Step 4/4: Delete sandbox docs from temp-profile2 and temp-referral...")
     _delete_all_docs(db, TEMP_CLIENTS_COLLECTION)
     _delete_all_docs(db, TEMP_REFERRAL_COLLECTION)
 
     print("🎉 Promotion completed.")
 
 
-def main() -> None:
+def main(*, skip_target_confirmation: bool = False) -> None:
     """Entry point with error logging to a per-step log file.
 
     Any unhandled exception during this promotion phase will be logged to
@@ -258,6 +332,8 @@ def main() -> None:
 
     logger.info("Starting promote_temp_clients_and_referrals ETL step.")
     try:
+        if not skip_target_confirmation:
+            _confirm_target()
         _run()
         logger.info("Completed promote_temp_clients_and_referrals ETL step.")
     except Exception:

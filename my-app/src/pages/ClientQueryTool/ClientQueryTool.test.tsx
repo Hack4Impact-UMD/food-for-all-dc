@@ -18,7 +18,8 @@ jest.mock("firebase/firestore", () => ({
 
 jest.mock("../../services/client-service", () => ({
   clientService: {
-    getAllTags: () => Promise.resolve(["Halal", "Vegan"]),
+    getAllTags: () =>
+      Promise.resolve(["Priority", "Saturday Delivery", "TEFAPOnFile"]),
   },
 }));
 
@@ -83,6 +84,20 @@ describe("ClientQueryTool", () => {
 
     expect(await screen.findByRole("combobox", { name: "Value" })).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Values" })).toBeNull();
+  });
+
+  it("offers tags from the master tag list", async () => {
+    render(<ClientQueryTool />);
+
+    fireEvent.mouseDown(screen.getByLabelText("Field"));
+    fireEvent.click(await screen.findByRole("option", { name: "Tags" }));
+    fireEvent.mouseDown(screen.getByLabelText("Operator"));
+    fireEvent.click(await screen.findByRole("option", { name: /contains \(array-contains\)/i }));
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Value" }));
+
+    expect(await screen.findByRole("option", { name: "Saturday Delivery" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "TEFAPOnFile" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Priority" })).toBeTruthy();
   });
 
   it("offers every valid user role as a smart value", async () => {

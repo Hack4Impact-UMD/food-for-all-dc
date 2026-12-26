@@ -16,22 +16,14 @@ import os
 from collections import Counter
 from typing import Dict, List
 
-import firebase_admin
-from firebase_admin import credentials, firestore
+from firebase_admin import firestore
+from etl_config import initialize_firebase
 
-
-SERVICE_ACCOUNT_PATH = os.path.join(
-    "ETL", "food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json"
-)
-PROJECT_ID = "food-for-all-dc-caf23"
 TEMP_REFERRAL_COLLECTION = "temp-referral"
 
 
 def _init_firestore() -> firestore.Client:
-    if not firebase_admin._apps:
-        cred = credentials.Certificate(SERVICE_ACCOUNT_PATH)
-        firebase_admin.initialize_app(cred, {"projectId": PROJECT_ID})
-    return firestore.client()
+    return initialize_firebase()
 
 
 ORG_KEYWORDS = [

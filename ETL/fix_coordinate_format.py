@@ -14,23 +14,15 @@ Usage:
 """
 
 import os
-import firebase_admin
-from firebase_admin import credentials, firestore
-
-SERVICE_ACCOUNT_PATH = os.path.join(
-    "ETL", "food-for-all-dc-caf23-firebase-adminsdk-fbsvc-4e77c7873e.json"
-)
-PROJECT_ID = "food-for-all-dc-caf23"
+from firebase_admin import firestore
+from etl_config import initialize_firebase
 
 COLLECTIONS_TO_FIX = ["client-profile2", "temp-profile2"]
 
 
 def init_firestore():
     """Initialize Firebase Admin SDK and return a Firestore client."""
-    if not firebase_admin._apps:
-        cred = credentials.Certificate(SERVICE_ACCOUNT_PATH)
-        firebase_admin.initialize_app(cred, {"projectId": PROJECT_ID})
-    return firestore.client()
+    return initialize_firebase()
 
 
 def fix_coordinates_in_collection(db, collection_name):

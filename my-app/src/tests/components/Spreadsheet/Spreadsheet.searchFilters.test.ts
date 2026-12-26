@@ -1,10 +1,41 @@
 import fs from "fs";
 import path from "path";
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it, jest } from "@jest/globals";
+import { renderHook } from "@testing-library/react";
+import { useCompleteSort } from "../../../components/Spreadsheet/sortPagination";
 
 describe("Spreadsheet search filter regression guards", () => {
   const sourcePath = path.resolve(__dirname, "../../../components/Spreadsheet/Spreadsheet.tsx");
   const source = fs.readFileSync(sourcePath, "utf8");
+
+  it("loads all pages on user sort and again after a refresh without a second click", () => {
+    const loadAllRemaining = jest.fn(() => Promise.resolve());
+    const { rerender } = renderHook(
+      ({ sorted, more, loading }) => useCompleteSort(sorted, more, loading, null, loadAllRemaining),
+      { initialProps: { sorted: false, more: true, loading: false } }
+    );
+    expect(loadAllRemaining).not.toHaveBeenCalled();
+    rerender({ sorted: true, more: true, loading: false });
+    rerender({ sorted: true, more: false, loading: false });
+    rerender({ sorted: true, more: false, loading: true });
+    expect(loadAllRemaining).toHaveBeenCalledTimes(1);
+    rerender({ sorted: true, more: true, loading: false });
+    expect(loadAllRemaining).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([true, false])("waits for a pending page or refresh (hasMore=%s)", (more) => {
+    const loadAllRemaining = jest.fn(() => Promise.resolve());
+    const { rerender } = renderHook(
+      ({ loading, hasMore, failed }) =>
+        useCompleteSort(true, hasMore, loading, failed, loadAllRemaining),
+      { initialProps: { loading: true, hasMore: more, failed: false } }
+    );
+    expect(loadAllRemaining).not.toHaveBeenCalled();
+    rerender({ loading: false, hasMore: true, failed: false });
+    rerender({ loading: true, hasMore: true, failed: false });
+    rerender({ loading: false, hasMore: true, failed: true });
+    expect(loadAllRemaining).toHaveBeenCalledTimes(1);
+  });
 
   it("supports multi-value key:value filters for the Clients page search", () => {
     expect(source).toContain("splitFilterValues(searchValue)");

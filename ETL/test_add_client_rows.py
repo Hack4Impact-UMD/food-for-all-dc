@@ -1,15 +1,612 @@
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
+import traceback
+import os
+import runpy
+from io import StringIO
+from dotenv import load_dotenv
+import etl_config
+import requests
 
 import pandas as pd
+from datetime import datetime
 
 from add_client_rows import (
+    main as add_rows,
     find_existing_client_ids,
     get_row_numbers,
     parse_row_numbers,
     select_rows,
 )
-from firebase_migration_v2 import FirestoreMigration, MigrationStats
+from firebase_migration_v2 import (
+    FirestoreMigration,
+    GeocodingQuotaError,
+    GeocodingServiceError,
+    CLIENT_DEFAULT_END_DATE,
+    MigrationStats,
+    _make_json_safe,
+    _geocoding_source_from_row,
+    _valid_coordinates,
+    client_record_will_import,
+    default_end_date_for_workbook,
+    duplicate_client_ids,
+    geocode_address_google,
+    is_saturday_delivery_row,
+    normalize_client_database_dataframe,
+    normalize_tefap_cert_date,
+)
+from etl_config import PROJECT_ID
+
+
+class WorkbookSectionTests(TestCase):
+    def test_default_etl_target_matches_deployed_project(self) -> None:
+        with patch.dict(os.environ), patch("dotenv.load_dotenv"):
+            os.environ.pop("ETL_FIREBASE_PROJECT_ID", None)
+            self.assertEqual(runpy.run_path(etl_config.__file__)["PROJECT_ID"], "food-for-all-dc-ffa")
+        self.assertEqual(str(CLIENT_DEFAULT_END_DATE), "2027-12-31")
+
+    def test_env_file_loaded_before_target_selection_and_shell_wins(self) -> None:
+        def load_test_env(path):
+            self.assertTrue(os.path.normpath(path).endswith(os.path.join("my-app", ".env")))
+            return load_dotenv(stream=StringIO(
+                "ETL_FIREBASE_PROJECT_ID=file-test\nETL_FIREBASE_SERVICE_ACCOUNT_PATH=test.json"
+            ))
+
+        with patch.dict(os.environ), patch("dotenv.load_dotenv", side_effect=load_test_env):
+            os.environ.pop("ETL_FIREBASE_PROJECT_ID", None)
+            os.environ.pop("ETL_FIREBASE_SERVICE_ACCOUNT_PATH", None)
+            config = runpy.run_path(etl_config.__file__)
+            self.assertEqual(config["PROJECT_ID"], "file-test")
+            self.assertEqual(config["SERVICE_ACCOUNT_PATH"], "test.json")
+            os.environ["ETL_FIREBASE_PROJECT_ID"] = "shell-test"
+            self.assertEqual(runpy.run_path(etl_config.__file__)["PROJECT_ID"], "shell-test")
+
+    def test_normalizes_december_tefap_header(self) -> None:
+        dataframe = pd.DataFrame(
+            [
+                {"ID": "ID-1", "FIRST": "Client", "TEFAP FY27": True},
+                {"ID": "SATURDAY CLIENTS BELOW HERE"},
+                {},
+                {"ID": "client_id", "FIRST": "firstname"},
+                {"ID": "ID-2", "FIRST": "Saturday"},
+            ],
+            index=range(3340, 3345),
+        )
+
+        normalized = normalize_client_database_dataframe(
+            dataframe,
+            require_tefap_fy27=False,
+        )
+
+        self.assertTrue(normalized.iloc[0]["TEFAP_FY27"])
+        self.assertIsNone(normalize_tefap_cert_date(float("nan")))
+        self.assertIsNone(normalize_tefap_cert_date(0))
+        self.assertEqual(str(normalize_tefap_cert_date(True)), "2027-09-30")
+
+    def test_normalizes_spaced_tefap_fy27_header(self) -> None:
+        dataframe = pd.DataFrame(
+            [
+                {"ID": "ID-1", "FIRST": "Client", "TEFAP FY 27": True},
+                {"ID": "SATURDAY CLIENTS BELOW HERE"},
+                {},
+                {"ID": "client_id", "FIRST": "firstname"},
+                {"ID": "ID-2", "FIRST": "Saturday"},
+            ],
+            index=range(3340, 3345),
+        )
+
+        normalized = normalize_client_database_dataframe(dataframe)
+
+        self.assertIn("TEFAP_FY27", normalized.columns)
+
+    def test_removes_spacer_and_embedded_header_rows(self) -> None:
+        dataframe = pd.DataFrame(
+            [
+                {"ID": "ID-3391", "FIRST": "Weekday", "ADDRESS": "1 A St NE"},
+                {"ID": "ID-3392", "FIRST": ""},
+                {"ID": "ID-3393", "FIRST": ""},
+                {"ID": None, "FIRST": ""},
+                {"ID": None, "FIRST": ""},
+                {"ID": None, "FIRST": ""},
+                {"ID": "SATURDAY CLIENTS BELOW HERE", "FIRST": ""},
+                {"ID": None, "FIRST": ""},
+                {"ID": "client_id", "FIRST": "firstname"},
+                {"ID": "ID-4000", "FIRST": "Toye", "ADDRESS": "2 B St NE"},
+            ],
+            index=range(3340, 3350),
+        )
+
+        normalized = normalize_client_database_dataframe(
+            dataframe,
+            require_tefap_fy27=False,
+        )
+
+        self.assertEqual(normalized["ID"].tolist(), ["ID-3391", "ID-4000"])
+        self.assertEqual(
+            normalized["_is_saturday_delivery"].tolist(),
+            [False, True],
+        )
+
+    def test_saturday_section_starts_after_embedded_header(self) -> None:
+        self.assertFalse(is_saturday_delivery_row(3350))
+        self.assertTrue(is_saturday_delivery_row(3351))
+        self.assertTrue(is_saturday_delivery_row(3565))
+        self.assertFalse(is_saturday_delivery_row(None))
+
+    def test_missing_saturday_marker_fails_loudly(self) -> None:
+        dataframe = pd.DataFrame([{"ID": "ID-1", "FIRST": "Client"}])
+
+        with self.assertRaisesRegex(ValueError, "SATURDAY CLIENTS BELOW HERE"):
+            normalize_client_database_dataframe(
+                dataframe,
+                require_tefap_fy27=False,
+            )
+
+    def test_older_tefap_columns_are_not_mapped_to_fy27(self) -> None:
+        dataframe = pd.DataFrame(
+            [
+                {"ID": "ID-1", "FIRST": "Client", "TEFAP FY26": True},
+                {"ID": "SATURDAY CLIENTS BELOW HERE"},
+                {},
+                {"ID": "client_id", "FIRST": "firstname"},
+                {"ID": "ID-2", "FIRST": "Saturday"},
+            ],
+            index=range(3340, 3345),
+        )
+
+        normalized = normalize_client_database_dataframe(
+            dataframe,
+            require_tefap_fy27=False,
+        )
+
+        self.assertNotIn("TEFAP_FY27", normalized.columns)
+
+    def test_full_etl_requires_fy27_tefap_column(self) -> None:
+        dataframe = pd.DataFrame(
+            [
+                {"ID": "ID-1", "FIRST": "Client", "TEFAP FY26": True},
+                {"ID": "SATURDAY CLIENTS BELOW HERE"},
+                {},
+                {"ID": "client_id", "FIRST": "firstname"},
+                {"ID": "ID-2", "FIRST": "Saturday"},
+            ],
+            index=range(3340, 3345),
+        )
+
+        with self.assertRaisesRegex(ValueError, "TEFAP FY27"):
+            normalize_client_database_dataframe(dataframe)
+
+    def test_add_only_workbook_does_not_require_saturday_marker(self) -> None:
+        dataframe = pd.DataFrame(
+            [{"ID": "ID-1", "FIRST": "Client", "ADDRESS": "1 A St NE"}],
+            index=[10],
+        )
+
+        normalized = normalize_client_database_dataframe(
+            dataframe,
+            require_saturday_marker=False,
+            require_tefap_fy27=False,
+        )
+
+        self.assertEqual(normalized["ID"].tolist(), ["ID-1"])
+        self.assertFalse(normalized.iloc[0]["_is_saturday_delivery"])
+
+    def test_default_end_date_accepts_any_month_and_rejects_unknown_year(self) -> None:
+        self.assertEqual(str(default_end_date_for_workbook("CLIENTS_DEC152026.xlsx")), "2027-12-31")
+        self.assertEqual(
+            str(default_end_date_for_workbook("FFA_CLIENT_DATABASE_JAN2027.xlsx")),
+            "2028-12-31",
+        )
+        with self.assertRaisesRegex(ValueError, "workbook year"):
+            default_end_date_for_workbook("client-export.xlsx")
+
+    def test_add_only_needs_dated_filename_only_for_missing_end_dates(self) -> None:
+        frame = pd.DataFrame([{"ID": "A", "End Date": "12/31/2027"}, {"ID": "B"}])
+        with (
+            patch("add_client_rows.Path.exists", return_value=True),
+            patch("add_client_rows.pd.read_excel", return_value=frame),
+            patch("add_client_rows.initialize_firebase"),
+            patch("add_client_rows.find_existing_client_ids", return_value=[]),
+            patch.dict("os.environ", {"REACT_APP_GOOGLE_MAPS_API_KEY": "test-key"}),
+            patch("builtins.input", return_value="ADD ONLY"),
+            patch("firebase_migration_v2.FirestoreMigration") as migration,
+        ):
+            migration.return_value.migrate_data.return_value = MigrationStats(successful_imports=1)
+            args = ["--workbook", "new_clients.xlsx", "--rows"]
+            self.assertEqual(add_rows(args + ["2"]), 0)
+            self.assertEqual(add_rows(args + ["2-3"]), 2)
+            migration.return_value.migrate_data.assert_called_once()
+
+    def test_reports_duplicate_client_ids_and_excel_rows(self) -> None:
+        duplicates = duplicate_client_ids(
+            [
+                {"ID": "ID-1", "_excel_row_num": 2},
+                {"ID": "ID-2", "_excel_row_num": 3},
+                {"ID": "ID-1", "_excel_row_num": 9},
+            ]
+        )
+
+        self.assertEqual(duplicates, {"ID-1": [2, 9]})
+
+    def test_duplicate_precheck_only_considers_rows_that_import(self) -> None:
+        migration = MagicMock()
+        migration.check_recent_deliveries.side_effect = lambda row: row.get("recent", False)
+        records = [
+            {"ID": "ID-1", "Active": "No"},
+            {"ID": "ID-1", "Active": "Yes"},
+            {"ID": "ID-2", "Active": "No", "recent": True},
+        ]
+
+        intended = [
+            record
+            for record in records
+            if client_record_will_import(record, migration)
+        ]
+
+        self.assertEqual([record["ID"] for record in intended], ["ID-1", "ID-2"])
+
+
+class CoordinateReuseTests(TestCase):
+    def _build_migration(self) -> FirestoreMigration:
+        migration = FirestoreMigration.__new__(FirestoreMigration)
+        migration._coordinates_by_id = {}
+        migration._geocode_cache = {}
+        return migration
+
+    def test_rejects_wrong_target_project(self) -> None:
+        with self.assertRaisesRegex(ValueError, "configured target"):
+            FirestoreMigration(
+                service_account_path=None,
+                project_id=f"{PROJECT_ID}-wrong",
+                collection_name="temp-profile2",
+            )
+
+    def test_reuses_coordinate_for_unchanged_client_address(self) -> None:
+        migration = self._build_migration()
+        migration._coordinates_by_id["ID-1"] = {
+            "address_key": "120 1st st ne washington dc 20002",
+            "latitude": 38.9,
+            "longitude": -77.0,
+            "zip_code": "20002",
+        }
+
+        with patch(
+            "firebase_migration_v2.geocode_address_google"
+        ) as geocode_address:
+            result = migration._resolve_geocode(
+                "120 1st St NE",
+                "Washington",
+                "DC",
+                "ID-1",
+                "20002",
+            )
+
+        self.assertEqual(result["latitude"], 38.9)
+        geocode_address.assert_not_called()
+
+    def test_regeocodes_when_client_address_changed(self) -> None:
+        migration = self._build_migration()
+        migration._coordinates_by_id["ID-1"] = {
+            "address_key": "120 1st st ne washington dc 20002",
+            "latitude": 38.9,
+            "longitude": -77.0,
+        }
+
+        with patch(
+            "firebase_migration_v2.geocode_address_google",
+            return_value={"latitude": 38.8, "longitude": -76.9},
+        ) as geocode_address:
+            result = migration._resolve_geocode(
+                "500 G St SE",
+                "Washington",
+                "DC",
+                "ID-1",
+                "20003",
+            )
+
+        self.assertEqual(result["latitude"], 38.8)
+        geocode_address.assert_called_once()
+
+    def test_regeocodes_cached_coordinates_outside_dc(self) -> None:
+        migration = self._build_migration()
+        migration._coordinates_by_id["ID-1"] = {
+            "address_key": "120 1st st ne washington dc 20002",
+            "latitude": 51.5074,
+            "longitude": -0.1278,
+        }
+
+        with patch(
+            "firebase_migration_v2.geocode_address_google",
+            return_value={"latitude": 38.9, "longitude": -77.0},
+        ) as geocode_address:
+            result = migration._resolve_geocode(
+                "120 1st St NE",
+                "Washington",
+                "DC",
+                "ID-1",
+                "20002",
+            )
+
+        self.assertEqual(result["latitude"], 38.9)
+        geocode_address.assert_called_once()
+
+    def test_force_refresh_rechecks_valid_cached_coordinates(self) -> None:
+        with (
+            patch.dict("os.environ", {"GEOCODING_FORCE_REFRESH": "1"}),
+            patch("firebase_migration_v2.initialize_firebase"),
+            patch.object(FirestoreMigration, "_load_existing_coordinates") as preload,
+            patch(
+                "firebase_migration_v2.geocode_address_google",
+                return_value={"latitude": 38.91, "longitude": -77.01},
+            ) as geocode_address,
+        ):
+            migration = FirestoreMigration(None, PROJECT_ID)
+            preload.assert_not_called()
+            migration.preflight_geocoding([{"ID": "NEW-1", "ADDRESS": "120 1st St NE", "ZIP": "20002"}])
+            result = migration._resolve_geocode(
+                "120 1st St NE",
+                "Washington",
+                "DC",
+                "NEW-1",
+                "20002",
+            )
+
+        self.assertEqual(result["latitude"], 38.91)
+        geocode_address.assert_called_once()
+
+    def test_preflight_misses_are_reported_without_another_lookup_and_units_are_separate(self) -> None:
+        for unit, result in (("#5", None), ("Apt 5", {"latitude": 39.08, "longitude": -77.15})):
+            row = {"ID": "A", "ADDRESS": f"Fort Lincoln, 3400 Banneker Dr, {unit}", "Quadrant": "NE"}
+            with (
+                self.subTest(unit=unit),
+                patch("firebase_migration_v2.initialize_firebase"),
+                patch.dict("os.environ", {"GEOCODING_FORCE_REFRESH": "1"}),
+                patch("firebase_migration_v2.geocode_address_google", return_value=result) as lookup,
+            ):
+                migration = FirestoreMigration(None, PROJECT_ID)
+                migration.preflight_geocoding([row])
+                profile = migration.transform_record(row, referral_form_records=[])
+                self.assertIsNone(profile["coordinates"])
+                self.assertEqual(profile["address"], "Fort Lincoln, 3400 Banneker Dr NE")
+                self.assertEqual(profile["address2"], unit)
+                self.assertEqual(migration.stats.failed_geocoding_records[0]["ID"], "A")
+                lookup.assert_called_once()
+
+    def test_request_urls_are_absent_from_logs_and_tracebacks(self) -> None:
+        with (
+            patch.dict("os.environ", {"GEOCODING_MAX_RETRIES": "1", "REACT_APP_GOOGLE_MAPS_API_KEY": "test-key"}),
+            patch("firebase_migration_v2.time.sleep"),
+            patch("firebase_migration_v2._paced_geocode_get", side_effect=requests.Timeout("url?key=test-key")),
+            self.assertLogs("firebase_migration_v2", level="INFO") as logs,
+        ):
+            try:
+                geocode_address_google("123 Main St")
+            except GeocodingServiceError:
+                trace = traceback.format_exc()
+            else:
+                self.fail("Timeout should stop geocoding")
+        self.assertIn("Timeout", trace)
+        self.assertNotIn("test-key", trace + "".join(logs.output))
+
+    def test_reuses_cached_coordinate_for_new_client_at_known_address(self) -> None:
+        migration = self._build_migration()
+        migration._geocode_cache["120 1st st ne washington dc 20002"] = {
+            "latitude": 38.9,
+            "longitude": -77.0,
+            "zip_code": "20002",
+        }
+
+        with patch(
+            "firebase_migration_v2.geocode_address_google"
+        ) as geocode_address:
+            result = migration._resolve_geocode(
+                " 120  1st St NE ",
+                " Washington ",
+                "DC",
+                "NEW-1",
+                "20002",
+            )
+
+        self.assertEqual(result["longitude"], -77.0)
+        geocode_address.assert_not_called()
+
+    def test_cache_key_includes_zip_code(self) -> None:
+        migration = self._build_migration()
+        migration._geocode_cache["120 1st st ne washington dc 20001"] = {
+            "latitude": 38.9,
+            "longitude": -77.0,
+        }
+
+        with patch(
+            "firebase_migration_v2.geocode_address_google",
+            return_value={"latitude": 38.8, "longitude": -77.1},
+        ) as geocode_address:
+            migration._resolve_geocode(
+                "120 1st St NE",
+                "Washington",
+                "DC",
+                "NEW-1",
+                "20002",
+            )
+
+        geocode_address.assert_called_once()
+
+    def test_rejects_zero_and_nonfinite_coordinates(self) -> None:
+        self.assertFalse(_valid_coordinates([0, 0]))
+        self.assertFalse(_valid_coordinates([float("nan"), -77.0]))
+        self.assertFalse(_valid_coordinates([51.5074, -0.1278]))
+
+    def test_named_building_address_remains_geocodable(self) -> None:
+        address, city, state, zip_code, _, _ = _geocoding_source_from_row(
+            {
+                "ADDRESS": "Fort Lincoln, 3400 Banneker Dr",
+                "Quadrant": "NE",
+                "ZIPcode": "20019",
+            }
+        )
+
+        self.assertEqual(address, "Fort Lincoln, 3400 Banneker Dr NE")
+        self.assertEqual((city, state, zip_code), ("Washington", "DC", "20019"))
+
+    def test_definite_geocode_miss_does_not_block_import(self) -> None:
+        migration = self._build_migration()
+
+        with patch(
+            "firebase_migration_v2.geocode_address_google",
+            return_value=None,
+        ):
+            result = migration._resolve_geocode(
+                "500 G St SE",
+                "Washington",
+                "DC",
+                "NEW-1",
+                "20003",
+            )
+
+        self.assertIsNone(result)
+
+    def test_non_address_status_does_not_call_geocoder(self) -> None:
+        migration = self._build_migration()
+
+        with patch(
+            "firebase_migration_v2.geocode_address_google"
+        ) as geocode_address:
+            result = migration._resolve_geocode(
+                "Moved out of the District",
+                "",
+                "",
+                "ID-1",
+                "",
+            )
+
+        self.assertIsNone(result)
+        geocode_address.assert_not_called()
+
+    def test_over_query_limit_raises_quota_error_after_cooldown_retries(self) -> None:
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"status": "OVER_QUERY_LIMIT", "results": []}
+
+        with (
+            patch.dict(
+                "os.environ",
+                {
+                    "GEOCODING_QUOTA_RETRIES": "0",
+                    "GEOCODING_MAX_RETRIES": "0",
+                    "REACT_APP_GOOGLE_MAPS_API_KEY": "test-key",
+                },
+            ),
+            patch(
+                "firebase_migration_v2._paced_geocode_get",
+                return_value=response,
+            ),
+            self.assertRaises(GeocodingQuotaError),
+        ):
+            geocode_address_google("500 G St SE, Washington, DC 20003")
+
+    def test_network_error_raises_service_error_after_retries(self) -> None:
+        with (
+            patch.dict(
+                "os.environ",
+                {
+                    "GEOCODING_MAX_RETRIES": "0",
+                    "REACT_APP_GOOGLE_MAPS_API_KEY": "test-key",
+                },
+            ),
+            patch(
+                "firebase_migration_v2._paced_geocode_get",
+                side_effect=__import__("requests").RequestException("offline"),
+            ),
+            self.assertRaises(GeocodingServiceError),
+        ):
+            geocode_address_google("500 G St SE, Washington, DC 20003")
+
+    def test_daily_limit_stops_immediately(self) -> None:
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"status": "OVER_DAILY_LIMIT", "results": []}
+
+        with (
+            patch.dict(
+                "os.environ",
+                {"REACT_APP_GOOGLE_MAPS_API_KEY": "test-key"},
+            ),
+            patch(
+                "firebase_migration_v2._paced_geocode_get",
+                return_value=response,
+            ),
+            self.assertRaises(GeocodingQuotaError),
+        ):
+            geocode_address_google("500 G St SE, Washington, DC 20003")
+
+    def test_invalid_request_is_fatal_instead_of_a_no_match(self) -> None:
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"status": "INVALID_REQUEST", "results": []}
+
+        with (
+            patch.dict(
+                "os.environ",
+                {"REACT_APP_GOOGLE_MAPS_API_KEY": "test-key"},
+            ),
+            patch(
+                "firebase_migration_v2._paced_geocode_get",
+                return_value=response,
+            ),
+            self.assertRaises(GeocodingServiceError),
+        ):
+            geocode_address_google("500 G St SE, Washington, DC 20003")
+
+    def test_http_403_is_fatal_instead_of_a_no_match(self) -> None:
+        response = MagicMock(status_code=403)
+
+        with (
+            patch.dict(
+                "os.environ",
+                {"REACT_APP_GOOGLE_MAPS_API_KEY": "test-key"},
+            ),
+            patch(
+                "firebase_migration_v2._paced_geocode_get",
+                return_value=response,
+            ),
+            self.assertRaises(GeocodingServiceError),
+        ):
+            geocode_address_google("500 G St SE, Washington, DC 20003")
+
+    def test_add_only_preflight_identifies_failing_client(self) -> None:
+        migration = self._build_migration()
+        migration.failed_geocoding_clients = []
+        records = [
+            {
+                "ID": "ID-FAIL",
+                "FIRST": "Ada",
+                "LAST": "Client",
+                "ADDRESS": "500 G St SE",
+                "CITY": "Washington",
+                "STATE": "DC",
+                "ZIP": "20003",
+            }
+        ]
+
+        with patch.object(
+            migration,
+            "_resolve_geocode",
+            side_effect=GeocodingServiceError("offline"),
+        ):
+            with self.assertRaisesRegex(
+                GeocodingServiceError,
+                "ID-FAIL.*500 G St SE",
+            ):
+                migration.preflight_geocoding(records)
+
+    def test_failure_report_values_are_json_serializable(self) -> None:
+        value = {
+            datetime(2026, 1, 2): [datetime(2026, 1, 3), float("nan")]
+        }
+
+        safe = _make_json_safe(value)
+
+        self.assertEqual(
+            safe,
+            {"2026-01-02 00:00:00": ["2026-01-03T00:00:00", None]},
+        )
 
 
 class ParseRowNumbersTests(TestCase):

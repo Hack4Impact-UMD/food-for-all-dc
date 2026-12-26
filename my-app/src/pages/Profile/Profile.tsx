@@ -622,7 +622,7 @@ const Profile = () => {
       setClientId(clientIdParam);
       getProfileById(clientIdParam).then((profileData) => {
         if (profileData) {
-          setTags(profileData.tags?.filter((tag) => allTags.includes(tag)) || []);
+          setTags(profileData.tags || []);
           // Remove config-driven dynamic fields from top-level profileData
           if (profileData.miscellaneousDynamicFields) {
             const configFieldIds: string[] = Array.isArray(configFields)
@@ -653,7 +653,7 @@ const Profile = () => {
       setSelectedCaseWorker(null);
       setProfileLoaded(false);
     }
-  }, [clientIdParam, allTags, configFields, profileLoaded]);
+  }, [clientIdParam, configFields, profileLoaded]);
 
   useEffect(() => {
     void refreshDeliveryData();
@@ -1423,10 +1423,10 @@ const Profile = () => {
         updatedProfile.autoInactiveStrikeDate = null;
       }
 
-      // Sort allTags before potentially saving them (ensures consistent order)
-      // Combine current tags and all known tags, remove duplicates, then sort
-      const combinedTags = Array.from(new Set([...allTags, ...tags])); // Use Array.from for compatibility
-      const sortedAllTags = combinedTags.sort((a, b) => a.localeCompare(b));
+      // Persist only master-tag choices, not legacy tags inherited from this profile.
+      const sortedAllTags = Array.from(new Set(allTags)).sort((a, b) =>
+        a.localeCompare(b)
+      );
 
       if (isNewProfile) {
         // Generate new UID for new profile

@@ -43,4 +43,10 @@ class GeocodingAddressTests(TestCase):
 
     def test_distinguishes_street_addresses_from_status_text(self) -> None:
         self.assertTrue(is_street_style_address("201 I Street SW"))
+        self.assertTrue(is_street_style_address("1234A Main St"))
+        self.assertTrue(is_street_style_address("Fort Lincoln, 3400 Banneker Dr"))
+        for address in ("1234-1236 Main St", "1234-A Main St", "The Towers 1200 G St"):
+            self.assertEqual(canonicalize_dc_street_address(address, "NE"), address + " NE")
+        self.assertFalse(is_street_style_address("Moved, 3 weeks ago"))
         self.assertFalse(is_street_style_address("Moved out of the District"))
+        self.assertFalse(is_street_style_address("Moved 3/2026"))
