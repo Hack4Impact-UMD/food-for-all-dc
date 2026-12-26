@@ -15,9 +15,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-import firebase_admin
-from firebase_admin import credentials, firestore
-from etl_config import SERVICE_ACCOUNT_PATH, initialize_firebase
+from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
 
 from client_dates import (
     CLIENT_DATE_FIELDS,
@@ -108,14 +106,8 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
 
-    if not firebase_admin._apps:
-        if args.credentials:
-            firebase_admin.initialize_app(credentials.Certificate(str(args.credentials)))
-            database = firestore.client()
-        else:
-            database = initialize_firebase()
-    else:
-        database = firestore.client()
+    print(f"Target Firebase project: {PROJECT_ID}")
+    database = initialize_firebase(str(args.credentials) if args.credentials else None)
 
     rows: list[dict[str, Any]] = []
     actions: Counter = Counter()
@@ -197,7 +189,10 @@ def main() -> None:
         print("\nDRY RUN - nothing was written. Re-run with --apply to commit these changes.")
         return
 
-    print(f"\nAbout to write {len(pending)} documents in '{args.collection}'.")
+    print(
+        f"\nAbout to write {len(pending)} documents in '{args.collection}' "
+        f"on {PROJECT_ID}."
+    )
     print("Take a Firestore backup first if you have not already.")
     response = input(f"Type '{APPLY_CONFIRMATION}' exactly to proceed: ").strip()
     if response != APPLY_CONFIRMATION:

@@ -259,11 +259,19 @@ def _confirm_production_only_client_removals(
 
 
 def _confirm_target() -> None:
-    """Require explicit confirmation immediately before destructive promotion."""
+    """Require explicit target confirmation, retrying simple typos."""
     print(f"Target Firebase project: {PROJECT_ID}")
-    response = input(f"Type {TARGET_CONFIRMATION} to promote into this project: ").strip()
-    if response != TARGET_CONFIRMATION:
-        raise RuntimeError(f"Promotion cancelled for target project {PROJECT_ID}.")
+    for attempt in range(3):
+        response = input(
+            f"Type {TARGET_CONFIRMATION} to promote into this project: "
+        ).strip()
+        if response == TARGET_CONFIRMATION:
+            return
+        print(
+            f"Confirmation did not match {TARGET_CONFIRMATION!r}. "
+            f"Try again ({attempt + 1}/3)."
+        )
+    raise RuntimeError(f"Promotion cancelled for target project {PROJECT_ID}.")
 
 
 def _run() -> None:
@@ -308,7 +316,7 @@ def _run() -> None:
     print("🎉 Promotion completed.")
 
 
-def main() -> None:
+def main(*, skip_target_confirmation: bool = False) -> None:
     """Entry point with error logging to a per-step log file.
 
     Any unhandled exception during this promotion phase will be logged to
@@ -318,7 +326,8 @@ def main() -> None:
 
     logger.info("Starting promote_temp_clients_and_referrals ETL step.")
     try:
-        _confirm_target()
+        if not skip_target_confirmation:
+            _confirm_target()
         _run()
         logger.info("Completed promote_temp_clients_and_referrals ETL step.")
     except Exception:

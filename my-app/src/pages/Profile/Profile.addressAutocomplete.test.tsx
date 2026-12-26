@@ -529,6 +529,54 @@ describe("Profile address autocomplete lifecycle", () => {
     expect(screen.getByTestId("address-line-2").textContent).toBe("Suite 270");
   });
 
+  it("does not restore a legacy client tag to the master tag list on save", async () => {
+    mockGetDoc.mockImplementation(async (reference: unknown) => {
+      const referenceArgs = (reference as { args: unknown[] }).args;
+      const documentId = referenceArgs[referenceArgs.length - 1];
+      if (documentId === "client-1") {
+        return {
+          exists: () => true,
+          data: () => ({ ...savedProfile, tags: ["HFA"] }),
+        };
+      }
+      if (documentId === "oGuiR2dQQeOBXHCkhDeX") {
+        return {
+          exists: () => true,
+          data: () => ({ tags: ["Saturday Delivery", "TEFAPOnFile"] }),
+        };
+      }
+      return { exists: () => true, data: () => ({ tags: [] }) };
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/profile/client-1"]}>
+        <Routes>
+          <Route path="/profile/:clientId" element={<Profile />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await screen.findByText("100 Main Street NW");
+    fireEvent.click(screen.getAllByTestId("EditIcon")[0].closest("button")!);
+    fireEvent.click(screen.getAllByRole("button", { name: "save" })[0]);
+
+    await waitFor(() =>
+      expect(mockSetDoc).toHaveBeenCalledWith(
+        expect.anything(),
+        { tags: ["Saturday Delivery", "TEFAPOnFile"] },
+        { merge: true }
+      )
+    );
+    const masterTagWrites = mockSetDoc.mock.calls.filter(([reference]) => {
+      const args = (reference as { args?: unknown[] }).args || [];
+      return args.includes("tags");
+    });
+    expect(masterTagWrites).toHaveLength(1);
+    expect(masterTagWrites[0][1]).toEqual({
+      tags: ["Saturday Delivery", "TEFAPOnFile"],
+    });
+  });
+
   it("leaves manually entered address lines unchanged when saving", async () => {
     const profileWithAddressDetails = {
       ...savedProfile,

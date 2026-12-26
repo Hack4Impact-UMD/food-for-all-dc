@@ -12,9 +12,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-import firebase_admin
-from firebase_admin import credentials, firestore
-from etl_config import SERVICE_ACCOUNT_PATH, initialize_firebase
+from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CREDENTIALS = Path(SERVICE_ACCOUNT_PATH) if SERVICE_ACCOUNT_PATH else None
@@ -115,14 +113,8 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
 
-    if not firebase_admin._apps:
-        if args.credentials:
-            firebase_admin.initialize_app(credentials.Certificate(str(args.credentials)))
-            database = firestore.client()
-        else:
-            database = initialize_firebase()
-    else:
-        database = firestore.client()
+    print(f"Target Firebase project: {PROJECT_ID}")
+    database = initialize_firebase(str(args.credentials) if args.credentials else None)
 
     stream = database.collection(args.collection).stream()
     all_fields = DATE_FIELDS + INSTANT_FIELDS

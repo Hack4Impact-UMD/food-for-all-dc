@@ -346,6 +346,7 @@ npm run etl
 **Important Notes:**
 - Options 3, 4, and 5 replace spreadsheet-owned production data in `client-profile2` and `referral`; they do not clear unrelated app-owned collections
 - A full replacement ETL preserves `events` and `clusters` by default; typing the exact `DELETE FULL ETL ROUTE DATA` phrase is required only when explicitly clearing route history
+- Set `GEOCODING_FORCE_REFRESH=1` for a run when valid-but-wrong cached coordinates must be rechecked against Google
 - Master/client tags are cleaned to `Saturday Delivery` and `TEFAPOnFile`
 - The legacy Reports-page HFA metric is not populated by this Day One ETL; its result is expected to be zero after tag cleanup
 - Deleting `events` and `clusters` is optional and requires the exact confirmation phrase `DELETE FULL ETL ROUTE DATA`; blank or any other response preserves them and continues the ETL

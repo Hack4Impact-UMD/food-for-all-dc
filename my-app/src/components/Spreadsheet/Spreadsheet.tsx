@@ -442,11 +442,11 @@ const Spreadsheet: React.FC = () => {
   };
   React.useEffect(() => {
     if (!pendingSortLoadAllRef.current) return;
+    if (loading || loadingMore) return;
     if (!hasMore) {
       pendingSortLoadAllRef.current = false;
       return;
-    }
-    if (!loading && !loadingMore) {
+    } else {
       pendingSortLoadAllRef.current = false;
       void loadAllRemaining();
     }

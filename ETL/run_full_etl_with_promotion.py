@@ -126,6 +126,7 @@ def main() -> None:
 
   rprint(Panel.fit("🚀 [bold]Food For All DC ETL[/bold]", subtitle="temp → cleaned → production"))
 
+  promote_temp_clients_and_referrals._confirm_target()
   delete_routes = _prompt_delete_routes(console)
   if delete_routes:
     rprint(
@@ -170,7 +171,7 @@ def main() -> None:
   rprint("[green]✅ Completed[/green] cleanup_temp_referrals_name_from_org.\n")
 
   rprint("[cyan]Step 4/4[/cyan] 🔁 Promoting sandbox clients/referrals into production collections...")
-  promote_temp_clients_and_referrals.main()
+  promote_temp_clients_and_referrals.main(skip_target_confirmation=True)
 
   if delete_routes:
     rprint(

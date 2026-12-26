@@ -12,6 +12,7 @@ for module_name in (
 
 import run_full_etl_with_promotion as pipeline
 import promote_temp_clients_and_referrals as promotion
+import promote_temp_referrals_to_referral as referral_promotion
 
 
 class DeleteRouteDataTests(TestCase):
@@ -70,6 +71,7 @@ class DeleteRouteDataTests(TestCase):
 
     with (
       patch.dict("os.environ", {"MIGRATION_LIMIT_RECORDS": ""}),
+      patch.object(promotion, "_confirm_target"),
       patch.object(pipeline, "_prompt_delete_routes", return_value=True),
       patch.object(pipeline.firebase_migration_v2, "main", return_value=migration_stats),
       patch.object(pipeline.prune_temp_referrals_no_contact, "main"),
@@ -93,6 +95,7 @@ class DeleteRouteDataTests(TestCase):
 
     with (
       patch.dict("os.environ", {"MIGRATION_LIMIT_RECORDS": ""}),
+      patch.object(promotion, "_confirm_target"),
       patch.object(pipeline, "_prompt_delete_routes", return_value=False),
       patch.object(pipeline.firebase_migration_v2, "main", return_value=migration_stats),
       patch.object(pipeline.prune_temp_referrals_no_contact, "main"),
@@ -187,3 +190,27 @@ class ProductionOnlyClientTests(TestCase):
         database,
         {"ID-WORKBOOK"},
       )
+
+
+class StandaloneReferralPromotionTests(TestCase):
+  def test_refuses_to_replace_referrals_from_empty_staging(self) -> None:
+    database = Mock()
+    database.collection.return_value.stream.return_value = []
+
+    with (
+      patch.object(referral_promotion, "_init_firestore", return_value=database),
+      patch.object(referral_promotion, "_confirm_target"),
+      self.assertRaisesRegex(RuntimeError, "temp-new-referral.*empty"),
+    ):
+      referral_promotion.promote_temp_to_referral()
+
+  def test_prints_target_and_requires_exact_confirmation(self) -> None:
+    with (
+      patch("builtins.input", side_effect=["wrong"] * 3) as prompt,
+      patch("builtins.print") as output,
+      self.assertRaisesRegex(RuntimeError, "Referral promotion cancelled"),
+    ):
+      referral_promotion._confirm_target()
+
+    self.assertEqual(prompt.call_count, 3)
+    self.assertIn("Target Firebase project", output.call_args_list[0].args[0])

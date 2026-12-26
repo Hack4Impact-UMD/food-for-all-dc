@@ -29,6 +29,16 @@ describe("Spreadsheet search filter regression guards", () => {
     expect(pendingRef.current).toBe(false);
   });
 
+  it("queues a complete sort during a refresh before hasMore is restored", () => {
+    const loadAllRemaining = jest.fn(() => Promise.resolve());
+    const pendingRef = { current: false };
+
+    requestCompleteSort(false, true, loadAllRemaining, pendingRef);
+
+    expect(loadAllRemaining).not.toHaveBeenCalled();
+    expect(pendingRef.current).toBe(true);
+  });
+
   it("supports multi-value key:value filters for the Clients page search", () => {
     expect(source).toContain("splitFilterValues(searchValue)");
     expect(source).toContain("matchesAnySearchValue");

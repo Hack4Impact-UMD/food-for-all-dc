@@ -21,7 +21,14 @@ def _standardize_address_directions(value: Any) -> str:
 
 
 def is_street_style_address(address: Any) -> bool:
-    return bool(re.match(r"^\s*\d{1,5}\b", str(address or "")))
+    text = str(address or "").strip()
+    return bool(
+        re.match(
+            r"^(?:[^,\d]+,\s*)?\d{1,5}[A-Za-z]?\s+\S",
+            text,
+            flags=re.IGNORECASE,
+        )
+    )
 
 
 def canonicalize_dc_street_address(address: Any, quadrant: Any) -> str:

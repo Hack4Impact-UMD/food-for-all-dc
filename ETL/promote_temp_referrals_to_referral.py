@@ -31,17 +31,30 @@ correct:
 import os
 
 from firebase_admin import firestore
-from etl_config import initialize_firebase
+from etl_config import PROJECT_ID, initialize_firebase
 
 # Constants aligned with firebase_migration_v2.py and referral_cleanup.py
 REFERRAL_COLLECTION = "referral"
 TEMP_REFERRAL_COLLECTION = "temp-new-referral"
+TARGET_CONFIRMATION = f"PROMOTE REFERRALS TO {PROJECT_ID}"
 
 
 def _init_firestore() -> firestore.Client:
     """Initialize Firebase Admin SDK and return a Firestore client."""
 
     return initialize_firebase()
+
+
+def _confirm_target() -> None:
+    print(f"Target Firebase project: {PROJECT_ID}")
+    for attempt in range(3):
+        response = input(
+            f"Type {TARGET_CONFIRMATION} to replace production referrals: "
+        ).strip()
+        if response == TARGET_CONFIRMATION:
+            return
+        print(f"Confirmation did not match. Try again ({attempt + 1}/3).")
+    raise RuntimeError(f"Referral promotion cancelled for target project {PROJECT_ID}.")
 
 
 def promote_temp_to_referral() -> None:
@@ -53,6 +66,7 @@ def promote_temp_to_referral() -> None:
     """
 
     db = _init_firestore()
+    _confirm_target()
 
     temp_ref = db.collection(TEMP_REFERRAL_COLLECTION)
     referral_ref = db.collection(REFERRAL_COLLECTION)
@@ -60,6 +74,11 @@ def promote_temp_to_referral() -> None:
     print(f"Loading documents from '{TEMP_REFERRAL_COLLECTION}'...")
     temp_docs = list(temp_ref.stream())
     print(f"Found {len(temp_docs)} documents in '{TEMP_REFERRAL_COLLECTION}'.")
+    if not temp_docs:
+        raise RuntimeError(
+            f"Refusing to replace '{REFERRAL_COLLECTION}': "
+            f"'{TEMP_REFERRAL_COLLECTION}' is empty."
+        )
 
     print(f"Loading existing documents from '{REFERRAL_COLLECTION}' to delete...")
     existing_referrals = list(referral_ref.stream())

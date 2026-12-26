@@ -9,12 +9,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-import firebase_admin
 import requests
-from firebase_admin import credentials, firestore
 
 from address_utils import build_dc_geocoding_address, is_street_style_address
-from etl_config import SERVICE_ACCOUNT_PATH, initialize_firebase
+from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -194,12 +192,8 @@ def main() -> None:
     if not api_key:
         raise RuntimeError("Google Maps API key is not configured.")
 
-    if not firebase_admin._apps:
-        if args.credentials:
-            firebase_admin.initialize_app(credentials.Certificate(str(args.credentials)))
-        else:
-            database = initialize_firebase()
-    database = firestore.client() if firebase_admin._apps else database
+    print(f"Target Firebase project: {PROJECT_ID}")
+    database = initialize_firebase(str(args.credentials) if args.credentials else None)
     profiles = list(database.collection(args.collection).stream())
     cache = load_geocode_cache(args.seed_report)
     api_request_count = 0

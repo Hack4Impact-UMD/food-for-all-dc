@@ -11,7 +11,9 @@ SERVICE_ACCOUNT_PATH: Optional[str] = (
 )
 
 
-def initialize_firebase() -> firestore.Client:
+def initialize_firebase(
+    service_account_path: Optional[str] = SERVICE_ACCOUNT_PATH,
+) -> firestore.Client:
     """Initialize Firestore for the configured ETL target."""
     if firebase_admin._apps:
         existing_project = firebase_admin.get_app().project_id
@@ -22,8 +24,8 @@ def initialize_firebase() -> firestore.Client:
             )
     else:
         credential = (
-            credentials.Certificate(SERVICE_ACCOUNT_PATH)
-            if SERVICE_ACCOUNT_PATH
+            credentials.Certificate(service_account_path)
+            if service_account_path
             else credentials.ApplicationDefault()
         )
         firebase_admin.initialize_app(credential, {"projectId": PROJECT_ID})

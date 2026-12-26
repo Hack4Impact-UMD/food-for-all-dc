@@ -163,8 +163,15 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         dataframe = pd.read_excel(workbook, sheet_name=args.sheet, dtype=object)
-        dataframe = migration_module.normalize_client_database_dataframe(dataframe)
+        dataframe = migration_module.normalize_client_database_dataframe(
+            dataframe,
+            require_saturday_marker=False,
+            require_tefap_fy27=False,
+        )
         records = select_rows(dataframe, row_numbers)
+        workbook_default_end_date = migration_module.default_end_date_for_workbook(
+            str(workbook)
+        )
     except Exception as error:
         print(f"ERROR: Unable to load selected workbook rows: {error}")
         return 2
@@ -214,7 +221,18 @@ def main(argv: list[str] | None = None) -> int:
         collection_name=PRODUCTION_CLIENTS_COLLECTION,
         referral_collection_name=PRODUCTION_REFERRALS_COLLECTION,
         create_only=True,
+        default_end_date=workbook_default_end_date,
     )
+    try:
+        migration.preflight_geocoding(records)
+    except (
+        migration_module.GeocodingQuotaError,
+        migration_module.GeocodingServiceError,
+    ) as error:
+        print(f"ERROR: {error}")
+        print("No selected clients were written.")
+        return 1
+
     stats = migration.migrate_data(
         file_path=None,
         batch_size=min(250, len(records)),

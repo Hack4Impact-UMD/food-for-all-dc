@@ -4,12 +4,12 @@ export const requestCompleteSort = (
   loadAllRemaining: () => Promise<void>,
   pendingRef: { current: boolean }
 ): void => {
-  if (!hasMore) {
-    pendingRef.current = false;
-    return;
-  }
   if (isLoading) {
     pendingRef.current = true;
+    return;
+  }
+  if (!hasMore) {
+    pendingRef.current = false;
     return;
   }
   pendingRef.current = false;
