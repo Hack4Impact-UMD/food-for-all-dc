@@ -12,11 +12,9 @@ from typing import Any, Optional
 import requests
 
 from address_utils import build_dc_geocoding_address, is_street_style_address
-from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CREDENTIALS = Path(SERVICE_ACCOUNT_PATH) if SERVICE_ACCOUNT_PATH else None
 GEOCODING_URL = "https://maps.googleapis.com/maps/api/geocode/json"
 CSV_FIELDNAMES = [
     "client_id",
@@ -167,7 +165,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--threshold-meters", type=finite_non_negative_float, default=250.0)
     parser.add_argument("--request-delay", type=float, default=0.1)
     parser.add_argument("--collection", default="client-profile2")
-    parser.add_argument("--credentials", type=Path, default=DEFAULT_CREDENTIALS)
+    parser.add_argument("--credentials", type=Path)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "ETL" / "audit_reports")
     parser.add_argument("--seed-report", type=Path)
     return parser.parse_args()
@@ -175,12 +173,14 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
+
     api_key = os.getenv("REACT_APP_GOOGLE_MAPS_API_KEY") or os.getenv("GOOGLE_MAPS_API_KEY")
     if not api_key:
         raise RuntimeError("Google Maps API key is not configured.")
 
     print(f"Target Firebase project: {PROJECT_ID}")
-    database = initialize_firebase(str(args.credentials) if args.credentials else None)
+    database = initialize_firebase(str(args.credentials) if args.credentials else SERVICE_ACCOUNT_PATH)
     profiles = list(database.collection(args.collection).stream())
     cache = load_geocode_cache(args.seed_report)
     api_request_count = 0
