@@ -1,0 +1,232 @@
+import React from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, jest } from "@jest/globals";
+import { MemoryRouter, useRoutes } from "react-router-dom";
+import { VirtuosoMockContext } from "react-virtuoso";
+import { UserType } from "../../../types";
+import type { TefapSubmission } from "../../../types/tefap-types";
+import { routesConfig } from "../../../routesConfig";
+
+jest.mock("../../../pages/Login/Login", () => () => "Login");
+jest.mock("../../../pages/Login/forgot-password", () => () => null);
+jest.mock("../../../pages/Login/auth-action", () => () => null);
+jest.mock("../../../pages/Calendar/CalendarPage", () => () => null);
+jest.mock("../../../components/Spreadsheet/Spreadsheet", () => () => null);
+jest.mock("../../../components/UsersSpreadsheet/UsersSpreadsheet", () => () => null);
+jest.mock("../../../pages/Profile/Profile", () => () => null);
+jest.mock("../../../pages/Delivery/DeliverySpreadsheet", () => () => null);
+jest.mock("../../../pages/Reports/SummaryReport", () => () => null);
+jest.mock("../../../pages/Reports/ClientReport", () => () => null);
+jest.mock("../../../pages/Reports/ReferralAgenciesReport", () => () => null);
+jest.mock("../../../pages/ClientQueryTool/ClientQueryTool", () => () => null);
+jest.mock("../../../pages/TefapForms/TefapFormsPage", () => () => "Templates");
+jest.mock("../../../pages/TefapForms/TefapDriveSettings", () => () => "Drive settings");
+
+let mockRole: UserType | null;
+const mockList = jest.fn<Promise<TefapSubmission[]>, []>();
+const mockStatuses = jest.fn<Promise<Record<string, string>>, []>();
+const mockArchive = jest.fn<Promise<void>, [TefapSubmission, boolean]>();
+const mockPreview = jest.fn();
+const mockDownload = jest.fn();
+const mockForm = {
+  id: "a",
+  version: 1,
+  storagePath: "test.pdf",
+  fields: [{ key: "size", required: true, type: "text" }],
+};
+jest.mock("../../../auth/AuthProvider", () => ({ useAuth: () => ({ userRole: mockRole }) }));
+jest.mock("../../../services/tefap-submission-service", () => ({
+  listAllSubmissions: () => mockList(),
+}));
+jest.mock("../../../services/tefap-form-service", () => ({
+  tefapFormService: { listForms: async () => [mockForm] },
+}));
+jest.mock("../../../services/tefap-archive-service", () => ({
+  getArchiveStatuses: () => mockStatuses(),
+  archiveSubmission: (s: TefapSubmission, approved: boolean) => mockArchive(s, approved),
+}));
+jest.mock("../../../pages/TefapForms/tefapExport", () => ({
+  downloadCompletedForms: (...args: unknown[]) => mockDownload(...args),
+  previewCompletedForm: (...args: unknown[]) => mockPreview(...args),
+}));
+
+const original: TefapSubmission = {
+  id: "one",
+  clientId: "123",
+  clientName: "Sample Client",
+  formName: "Older",
+  formId: "a",
+  formVersion: 1,
+  values: [{ field: "size", value: "2" }],
+  submittedAt: new Date("2026-01-02T02:00:00Z"),
+  submittedBy: { uid: "user", email: "", name: "" },
+};
+const correction = {
+  ...original,
+  id: "two",
+  supersedesId: "one",
+  submittedAt: new Date("2026-01-02T18:00:00Z"),
+};
+const TestRoutes = () => useRoutes(routesConfig);
+const open = (role: UserType | null, path = "/tefap/download") => {
+  mockRole = role;
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <VirtuosoMockContext.Provider value={{ viewportHeight: 400, itemHeight: 52 }}>
+        <TestRoutes />
+      </VirtuosoMockContext.Provider>
+    </MemoryRouter>
+  );
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockList.mockResolvedValue([original, correction]);
+  mockStatuses.mockResolvedValue({});
+  mockDownload.mockReturnValue(Promise.resolve({ warnings: [], retryParts: [] }));
+});
+
+it.each([null, UserType.Driver])("denies downloads to %s before loading records", (role) => {
+  open(role);
+  expect(screen.getByText("Login")).toBeTruthy();
+  expect(mockList).not.toHaveBeenCalled();
+});
+
+it("keeps template management admin-only", () => {
+  open(UserType.Manager, "/tefap");
+  expect(screen.getByText("Login")).toBeTruthy();
+});
+
+it("keeps Drive setup and archive operations off the downloads page even for admins", async () => {
+  open(UserType.Admin);
+  fireEvent.click(await screen.findByLabelText("Select all matching submissions"));
+  expect(mockStatuses).not.toHaveBeenCalled();
+  expect(screen.queryByText("Drive settings")).toBeNull();
+  expect(screen.queryByText(/Review selected/)).toBeNull();
+  expect(mockArchive).not.toHaveBeenCalled();
+});
+
+it("restricts archive management to admins", () => {
+  open(UserType.Manager, "/tefap/archive");
+  expect(screen.getByText("Login")).toBeTruthy();
+  expect(mockStatuses).not.toHaveBeenCalled();
+});
+
+it("links each client to their own profile without linking incomplete records to a new profile", async () => {
+  mockList.mockResolvedValueOnce([
+    original,
+    { ...original, id: "other", clientId: "ID-456" },
+    { ...original, id: "missing", clientId: "" },
+  ]);
+  open(UserType.Manager);
+  const links = await screen.findAllByRole("link", { name: "Sample Client" });
+  expect(screen.queryByText("ID-456")).toBeNull();
+  expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    "/profile/123",
+    "/profile/ID-456",
+  ]);
+});
+
+it("previews the newest correction separately from ZIP download even without Drive", async () => {
+  open(UserType.ClientIntake);
+  const links = await screen.findAllByRole("button", { name: "Older v1" });
+  expect(links).toHaveLength(2);
+  const client = screen.getByRole("link", { name: "Sample Client" });
+  expect(client.closest("td")?.rowSpan).toBe(2);
+  expect(screen.queryByText("Drive settings")).toBeNull();
+  expect(screen.queryByText(/Review selected/)).toBeNull();
+  fireEvent.click(links[0]);
+  await waitFor(() => expect(mockPreview).toHaveBeenCalledWith(correction, mockForm));
+  expect(mockDownload).not.toHaveBeenCalled();
+  fireEvent.click(screen.getAllByLabelText(/^Download ZIP for/)[1]);
+  await waitFor(() =>
+    expect(mockDownload).toHaveBeenCalledWith([original], [mockForm], expect.any(Function))
+  );
+  expect(mockArchive).not.toHaveBeenCalled();
+});
+
+it("selects offscreen forms, clears hidden selections and limits Download All to matching DC dates", async () => {
+  const others = Array.from({ length: 100 }, (_, i) => ({
+    ...original,
+    id: `other${i}`,
+    clientId: `other-client-${i}`,
+    clientName: `Other Client ${i}`,
+  }));
+  mockList.mockResolvedValueOnce([original, correction, ...others]);
+  open(UserType.Manager);
+  fireEvent.click(await screen.findByLabelText("Select all matching submissions"));
+  expect(screen.queryByLabelText("Go to next page")).toBeNull();
+  expect(screen.getAllByLabelText(/^Download ZIP for/).length).toBeLessThan(102);
+  expect(screen.getByText("102 selected")).toBeTruthy();
+  const scroller = screen.getByTestId("virtuoso-scroller");
+  Object.defineProperties(scroller, {
+    scrollHeight: { value: 101 * 52 },
+    offsetHeight: { value: 400 },
+  });
+  fireEvent.scroll(scroller, { target: { scrollTop: 101 * 52 - 400 } });
+  const last = await screen.findByLabelText(/Select Other Client 99 /);
+  expect(last).toHaveProperty("checked", true);
+  fireEvent.click(screen.getByText("Download Selected"));
+  await waitFor(() => expect(mockDownload).toHaveBeenCalledTimes(1));
+  expect(mockDownload.mock.calls[0][0]).toHaveLength(102);
+  fireEvent.change(screen.getByLabelText("Client Name"), { target: { value: "sample" } });
+  expect(await screen.findByRole("link", { name: "Sample Client" })).toBeTruthy();
+  expect(screen.getByText("0 selected")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Through"), { target: { value: "2026-01-01" } });
+  fireEvent.click(screen.getByText("Download All"));
+  await waitFor(() =>
+    expect(mockDownload).toHaveBeenLastCalledWith([original], [mockForm], expect.any(Function))
+  );
+});
+
+it("does not match a client ID in the name filter", async () => {
+  open(UserType.Manager);
+  await screen.findByText("Download All");
+  fireEvent.change(screen.getByLabelText("Client Name"), { target: { value: "123" } });
+  expect(await screen.findByText("No matching submissions.")).toBeTruthy();
+});
+
+it("archives only approved eligible records and reports failures and skips", async () => {
+  mockList.mockResolvedValueOnce([
+    original,
+    correction,
+    { ...original, id: "done" },
+    { ...original, id: "missing", formId: "b" },
+    { ...original, id: "wrong", formVersion: 2 },
+    { ...original, id: "empty", values: [] },
+  ]);
+  mockStatuses.mockResolvedValueOnce({ done: "archived", two: "failed" });
+  mockArchive.mockRejectedValueOnce(new Error()).mockResolvedValueOnce(undefined);
+  open(UserType.Admin, "/tefap/archive");
+  fireEvent.click(await screen.findByLabelText("Select all matching submissions"));
+  expect(screen.getByText("Drive settings")).toBeTruthy();
+  fireEvent.click(screen.getByText("Review selected for archive"));
+  expect(screen.getByText(/Unavailable template: 1/)).toBeTruthy();
+  expect(screen.getByText(/Version mismatch: 1/)).toBeTruthy();
+  expect(screen.getByText(/Possibly incomplete: 1/)).toBeTruthy();
+  expect(screen.getByText(/Already archived: 1/)).toBeTruthy();
+  expect(mockArchive).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Approve and archive 2"));
+  expect(await screen.findByText(/1 archived, 4 skipped, 1 failed/)).toBeTruthy();
+  expect(mockArchive.mock.calls).toEqual([
+    [correction, true],
+    [original, true],
+  ]);
+});
+
+it("shows partial export warnings and retries only the chosen ZIP", async () => {
+  const retry = jest.fn(async () => undefined);
+  mockDownload.mockReturnValueOnce(
+    Promise.resolve({
+      warnings: ["Missing template"],
+      retryParts: [{ label: "Part 2", retry }],
+    })
+  );
+  open(UserType.Admin);
+  fireEvent.click(await screen.findByText("Download All"));
+  expect(await screen.findByText("Missing template")).toBeTruthy();
+  fireEvent.click(screen.getByText("Retry Part 2"));
+  await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+  expect(mockDownload).toHaveBeenCalledTimes(1);
+  expect(mockArchive).not.toHaveBeenCalled();
+});

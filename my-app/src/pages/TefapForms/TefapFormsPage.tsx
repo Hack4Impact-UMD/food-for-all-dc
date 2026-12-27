@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -193,6 +194,9 @@ const TefapFormsPage: React.FC = () => {
               }
               label="Show archived"
             />
+            <Button component={Link} to="/tefap/archive" size="small" sx={quietButtonSx}>
+              Archive settings
+            </Button>
             <Button
               variant="outlined"
               size="small"

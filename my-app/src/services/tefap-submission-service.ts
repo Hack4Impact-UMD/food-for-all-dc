@@ -32,6 +32,7 @@ import type { TefapActor, TefapFieldValue, TefapForm, TefapSubmission } from "..
 export interface CreateTefapSubmissionInput {
   clientId: string;
   clientName: string;
+  ward?: string;
   form: Pick<TefapForm, "id" | "name" | "version">;
   values: TefapFieldValue[];
   /** ISO date the resulting certification lapses on. */
@@ -53,6 +54,7 @@ const mapSubmission = (id: string, raw: Record<string, unknown>): TefapSubmissio
   id,
   clientId: (raw.clientId as string) ?? "",
   clientName: (raw.clientName as string) ?? "",
+  ward: typeof raw.ward === "string" ? raw.ward.trim() || undefined : undefined,
   formId: (raw.formId as string) ?? "",
   formName: (raw.formName as string) ?? "",
   formVersion: (raw.formVersion as number) ?? 1,
@@ -107,6 +109,7 @@ class TefapSubmissionService {
     const record = {
       clientId: input.clientId,
       clientName: input.clientName,
+      ...(input.ward?.trim() ? { ward: input.ward.trim() } : {}),
       formId: input.form.id,
       formName: input.form.name,
       formVersion: input.form.version,
@@ -206,4 +209,6 @@ export const keepLatestPerClient = (submissions: TefapSubmission[]): TefapSubmis
 };
 
 export const tefapSubmissionService = TefapSubmissionService.getInstance();
+export const listAllSubmissions = (): Promise<TefapSubmission[]> =>
+  tefapSubmissionService.listSubmissions();
 export default TefapSubmissionService;

@@ -17,15 +17,12 @@ service firebase.storage {
 
     // Role lives on the user's Firestore document, so Storage has to reach
     // across to read it once per storage operation.
-    function isAdmin() {
-      let role = firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role;
-      return isSignedIn() && role is string && role in ['Admin', 'admin'];
-    }
-
-    function canReadTefapTemplates() {
-      let role = firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role;
-      return isSignedIn() && role is string
-        && role in ['Admin', 'admin', 'Manager', 'manager', 'ClientIntake', 'clientintake', 'Client Intake', 'client intake'];
+    function activeRole() {
+      let user = firestore.get(/databases/(default)/documents/users/$(request.auth.uid));
+      return user != null && user.data.get('active', true) == true
+        && user.data.get('disabled', false) == false
+        && user.data.get('revoked', false) == false
+        ? user.data.role.trim().lower().replace('_', ' ') : '';
     }
 
     // Allow read access to configuration files ONLY for authenticated users
@@ -48,14 +45,15 @@ service firebase.storage {
     // Staff who complete TEFAP forms may read blank templates. Only admins can
     // upload them.
     //
-    // Templates are never overwritten in practice - the form service writes each
-    // upload under a fresh form id - so a successful write here is always a new
-    // template rather than a change to one that past submissions regenerate from.
+    // Preserve historical templates. Allow cleanup if the form write failed.
     match /tefap-forms/{formId}/{fileName} {
-      allow read: if canReadTefapTemplates();
-      allow write: if isAdmin()
+      allow read: if isSignedIn()
+        && activeRole() in ['admin', 'manager', 'client intake', 'clientintake'];
+      allow create: if isSignedIn() && activeRole() == 'admin' && resource == null
         && request.resource.size < 15 * 1024 * 1024
         && request.resource.contentType == 'application/pdf';
+      allow delete: if isSignedIn() && activeRole() == 'admin'
+        && !firestore.exists(/databases/(default)/documents/tefapForms/$(formId));
     }
 
     // Default rule - deny all other access

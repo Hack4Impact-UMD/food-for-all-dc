@@ -1,6 +1,13 @@
 {
   "functions": [
     {
+      "source": "functions-tefap",
+      "codebase": "tefap",
+      "runtime": "nodejs22",
+      "predeploy": ["npm --prefix \"$RESOURCE_DIR\" run build"],
+      "ignore": ["node_modules", ".git", "*.local", "*.ts", "tsconfig.json", "dist/**/*.test.js"]
+    },
+    {
       "source": "functions-python",
       "codebase": "python",
       "runtime": "python311",
@@ -45,7 +52,7 @@
           },
           {
             "key": "Cross-Origin-Opener-Policy",
-            "value": "same-origin"
+            "value": "same-origin-allow-popups"
           },
           {
             "key": "Cross-Origin-Resource-Policy",

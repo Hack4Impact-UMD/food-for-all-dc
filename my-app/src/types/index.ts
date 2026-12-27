@@ -26,6 +26,8 @@ export const parseUserRole = (roleString: unknown): UserType | null => {
     case "manager":
       return UserType.Manager;
     case "client intake":
+    case "client_intake":
+    case "clientintake":
       return UserType.ClientIntake;
     default:
       return null;

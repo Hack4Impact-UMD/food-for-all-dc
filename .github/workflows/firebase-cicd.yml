@@ -38,7 +38,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: my-app/package-lock.json
 
@@ -54,6 +54,11 @@ jobs:
 
       - name: Audit frontend dependencies
         run: npm audit --omit=dev --audit-level=high
+
+      - name: Test TEFAP archive functions
+        run: |
+          npm ci --prefix functions-tefap
+          npm test --prefix functions-tefap
 
       - name: Install Python dependencies
         run: |
@@ -139,6 +144,9 @@ jobs:
       REACT_APP_FIREBASE_APP_ID: "1:490155753803:web:1f5dcad449fb0d4bcb28ce"
       REACT_APP_FIREBASE_MEASUREMENT_ID: ""
       REACT_APP_GOOGLE_MAPS_API_KEY: ${{ secrets.FFA_GOOGLE_MAPS_API_KEY }}
+      REACT_APP_GOOGLE_PICKER_API_KEY: ${{ secrets.FFA_GOOGLE_PICKER_API_KEY }}
+      REACT_APP_GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.FFA_GOOGLE_DRIVE_CLIENT_ID }}
+      REACT_APP_GOOGLE_CLOUD_PROJECT_NUMBER: "490155753803"
       REACT_APP_DC_WARD_API_KEY: ""
       REACT_APP_USE_EMULATORS: "false"
 
@@ -149,7 +157,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: my-app/package-lock.json
 
@@ -166,15 +174,17 @@ jobs:
           FFA_DEPLOY_ACCOUNT: ${{ secrets.FFA_GCP_DEPLOY_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
-          for name in REACT_APP_FIREBASE_API_KEY REACT_APP_GOOGLE_MAPS_API_KEY FFA_WIF_PROVIDER FFA_DEPLOY_ACCOUNT; do
+          for name in REACT_APP_FIREBASE_API_KEY REACT_APP_GOOGLE_MAPS_API_KEY REACT_APP_GOOGLE_PICKER_API_KEY REACT_APP_GOOGLE_DRIVE_CLIENT_ID FFA_WIF_PROVIDER FFA_DEPLOY_ACCOUNT; do
             if [ -z "${!name}" ]; then
               echo "::error::Missing configuration: $name"
               exit 1
             fi
           done
 
-      - name: Install frontend dependencies
-        run: npm ci
+      - name: Install frontend and archive dependencies
+        run: |
+          npm ci
+          npm ci --prefix functions-tefap
 
       - name: Build frontend
         run: CI=false npm run build

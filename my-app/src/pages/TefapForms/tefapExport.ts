@@ -1,40 +1,17 @@
-// Bulk regeneration of completed TEFAP forms.
-//
-// Nothing filled is ever stored, so an export rebuilds every document from
-// (template bytes + field map + answers). The template is fetched once per form
-// and reused, which is what keeps a few hundred documents practical in a browser.
-
+import { saveAs } from "file-saver";
+import { tefapFormService } from "../../services/tefap-form-service";
 import type { TefapForm, TefapSubmission } from "../../types/tefap-types";
 import type { TefapFillWarning } from "../../utils/tefapPdf";
 import { ServiceError } from "../../utils/serviceError";
 import { sanitizeFilename } from "../../utils/csvExport";
 import { deliveryDate } from "../../utils/deliveryDate";
 
-export type TefapExportFormat = "merged" | "zip";
-
-/**
- * Above this many documents a ZIP is refused.
- *
- * Measured on the FY26 template (184KB, with an embedded logo): merged output
- * runs about 170KB per client and a ZIP about 184KB per client. Merging is only
- * ~8% smaller - pdf-lib's copyPages duplicates a page's fonts and images rather
- * than sharing them - so neither format escapes growing linearly. The ZIP is
- * capped because jszip assembles the whole archive in memory on top of the
- * documents themselves, roughly doubling peak usage.
- */
+// JSZip holds the source PDFs and assembled ZIP in memory at the same time.
 export const ZIP_DOCUMENT_LIMIT = 300;
-
-/**
- * Past this many documents a merged export is still allowed but warned about.
- * At roughly 170KB per client this is around 85MB, which is slow to build in a
- * browser and unwieldy to open. Exports larger than this belong in a server-side
- * job rather than a tab.
- */
-export const MERGED_WARN_THRESHOLD = 500;
 
 export interface TefapExportRow {
   submission: TefapSubmission;
-  form: TefapForm;
+  form?: TefapForm;
 }
 
 export interface TefapExportProgress {
@@ -146,12 +123,69 @@ export const manifestToCsv = (rows: TefapManifestRow[]): string => {
 
 export interface BuildExportOptions {
   rows: TefapExportRow[];
-  format: TefapExportFormat;
-  /** Resolves a form's template bytes; the caller's cache makes this cheap. */
-  loadTemplate: (form: TefapForm) => Promise<Uint8Array>;
+  loadTemplate?: (form: TefapForm) => Promise<Uint8Array>;
   onProgress?: (progress: TefapExportProgress) => void;
   label?: string;
+  includeManifest?: boolean;
 }
+
+const renderSubmission = async (
+  { submission, form }: TefapExportRow,
+  loadTemplate = (template: TefapForm) => tefapFormService.getTemplateBytes(template)
+) => {
+  if (!form || form.id !== submission.formId || form.version !== submission.formVersion) {
+    throw new Error(`Template ${submission.formName} v${submission.formVersion} is unavailable.`);
+  }
+  const { fillPdf } = await import("../../utils/tefapPdf");
+  return fillPdf(await loadTemplate(form), form.fields, submission.values);
+};
+
+export const previewCompletedForm = async (
+  submission: TefapSubmission,
+  form: TefapForm
+): Promise<void> => {
+  const tab = window.open("", "_blank");
+  if (!tab) throw new Error("Allow pop-ups to preview this PDF.");
+  try {
+    tab.opener = null;
+    const { bytes, warnings } = await renderSubmission({ submission, form });
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    if (!warnings.length) {
+      tab.location.href = url;
+      return;
+    }
+    const { document } = tab;
+    document.title = submission.formName;
+    const notice = document.createElement("p");
+    notice.textContent = `PDF warnings: ${warnings.map(({ message }) => message).join("; ")}`;
+    const frame = document.createElement("iframe");
+    frame.title = submission.formName;
+    frame.src = url;
+    frame.style.cssText = "width:100%;height:90vh;border:none";
+    document.body.append(notice, frame);
+  } catch (error) {
+    tab.close();
+    throw error;
+  }
+};
+
+const createZip = async (
+  documents: Array<{ name: string; bytes: Uint8Array }>,
+  manifest?: TefapManifestRow[]
+): Promise<Blob> => {
+  const JSZip = (await import("jszip")).default;
+  const zip = new JSZip();
+  for (const entry of documents) zip.file(entry.name, entry.bytes);
+  if (manifest) zip.file("manifest.csv", manifestToCsv(manifest));
+  return zip.generateAsync({ type: "blob" });
+};
+
+export const zipCompletedPdf = async (filename: string, bytes: Uint8Array): Promise<void> => {
+  if (!bytes.length) throw new Error("Cannot download an empty PDF.");
+  const stem = sanitizeFilename(filename.replace(/\.pdf$/i, ""));
+  saveAs(await createZip([{ name: `${stem}.pdf`, bytes }]), `${stem}.zip`);
+};
 
 /**
  * Rebuilds every submission and packages the result.
@@ -161,20 +195,18 @@ export interface BuildExportOptions {
  * and skipped.
  */
 export const buildExport = async (options: BuildExportOptions): Promise<TefapExportResult> => {
-  const { rows, format, loadTemplate, onProgress, label = "tefap-forms" } = options;
+  const { rows, loadTemplate, onProgress, label = "tefap-forms" } = options;
 
   if (rows.length === 0) {
     throw new ServiceError("There are no completed forms to export.", "tefap/empty-export");
   }
-  if (format === "zip" && rows.length > ZIP_DOCUMENT_LIMIT) {
+  if (rows.length > ZIP_DOCUMENT_LIMIT) {
     throw new ServiceError(
-      `A ZIP is limited to ${ZIP_DOCUMENT_LIMIT} forms; this selection has ${rows.length}. ` +
-        "Narrow the date range, or export a merged PDF instead.",
+      `A ZIP is limited to ${ZIP_DOCUMENT_LIMIT} forms; this selection has ${rows.length}.`,
       "tefap/zip-too-large"
     );
   }
 
-  const { fillPdf, mergePdfs } = await import("../../utils/tefapPdf");
   const names = uniqueFileNames(rows.map((row) => submissionFileName(row.submission)));
 
   const manifest: TefapManifestRow[] = [];
@@ -184,8 +216,7 @@ export const buildExport = async (options: BuildExportOptions): Promise<TefapExp
     const row = rows[index];
 
     try {
-      const template = await loadTemplate(row.form);
-      const { bytes, warnings } = await fillPdf(template, row.form.fields, row.submission.values);
+      const { bytes, warnings } = await renderSubmission(row, loadTemplate);
 
       documents.push({ name: names[index], bytes });
       manifest.push(manifestRow(row, names[index], warnings));
@@ -201,35 +232,117 @@ export const buildExport = async (options: BuildExportOptions): Promise<TefapExp
 
   if (documents.length === 0) {
     throw new ServiceError(
-      "None of the selected forms could be rebuilt.",
+      `None of the selected forms could be rebuilt. ${Array.from(
+        new Set(manifest.map((entry) => entry.warnings))
+      ).join("; ")}`,
       "tefap/export-all-failed"
     );
   }
 
-  const stamp = deliveryDate.todayISODateString();
-
-  if (format === "merged") {
-    const merged = await mergePdfs(documents.map((entry) => entry.bytes));
-    return {
-      blob: new Blob([merged], { type: "application/pdf" }),
-      fileName: sanitizeFilename(`${label}_${stamp}.pdf`),
-      documentCount: documents.length,
-      manifest,
-    };
-  }
-
-  const JSZip = (await import("jszip")).default;
-  const zip = new JSZip();
-
-  for (const entry of documents) {
-    zip.file(entry.name, entry.bytes);
-  }
-  zip.file("manifest.csv", manifestToCsv(manifest));
-
   return {
-    blob: await zip.generateAsync({ type: "blob" }),
-    fileName: sanitizeFilename(`${label}_${stamp}.zip`),
+    blob: await createZip(documents, options.includeManifest === false ? undefined : manifest),
+    fileName:
+      options.includeManifest === false
+        ? names[0].replace(/\.pdf$/i, ".zip")
+        : sanitizeFilename(`${label}_${deliveryDate.todayISODateString()}.zip`),
     documentCount: documents.length,
     manifest,
   };
+};
+
+const savedWard = ({ submission, form }: TefapExportRow): string => {
+  const snapshot = submission.ward?.trim();
+  if (snapshot) return snapshot;
+  const mapped = form?.fields.filter(
+    ({ prefill }) => prefill.source === "client" && prefill.clientKey === "ward"
+  );
+  if (mapped?.length === 1) {
+    const answers = submission.values.filter(({ field }) => field === mapped[0].key);
+    if (answers.length === 1 && typeof answers[0].value === "string") {
+      return answers[0].value.trim() || "Unknown ward";
+    }
+  }
+  return "Unknown ward";
+};
+
+export const planDownloadParts = (submissions: TefapSubmission[], forms: TefapForm[]) => {
+  const templates = new Map(forms.map((form) => [`${form.id}:${form.version}`, form]));
+  const groups = new Map<string, TefapExportRow[]>();
+  for (const submission of submissions) {
+    const form = templates.get(`${submission.formId}:${submission.formVersion}`);
+    const row = { submission, form };
+    const group = submissions.length > ZIP_DOCUMENT_LIMIT ? savedWard(row) : "";
+    const rows = groups.get(group) ?? [];
+    rows.push(row);
+    groups.set(group, rows);
+  }
+
+  const parts: Array<{ label: string; rows: TefapExportRow[] }> = [];
+  groups.forEach((rows, ward) => {
+    const count = Math.ceil(rows.length / ZIP_DOCUMENT_LIMIT);
+    for (let i = 0; i < count; i++) {
+      const suffix = count > 1 ? `_part-${i + 1}-of-${count}` : "";
+      parts.push({
+        label: sanitizeFilename(`tefap-forms${ward ? `_${ward}` : ""}${suffix}`),
+        rows: rows.slice(i * ZIP_DOCUMENT_LIMIT, (i + 1) * ZIP_DOCUMENT_LIMIT),
+      });
+    }
+  });
+  const names = uniqueFileNames(parts.map(({ label }) => `${label}.zip`));
+  return parts.map((part, i) => ({ ...part, label: names[i].slice(0, -4) }));
+};
+
+export interface CompletedDownload {
+  warnings: string[];
+  retryParts: Array<{ label: string; retry: () => Promise<void> }>;
+}
+
+export const downloadCompletedForms = async (
+  submissions: TefapSubmission[],
+  forms: TefapForm[],
+  onProgress?: (message: string) => void
+): Promise<CompletedDownload> => {
+  const parts = planDownloadParts(submissions, forms);
+  if (!parts.length) throw new Error("There are no completed forms to export.");
+
+  const warnings: string[] = [];
+  const retryParts: CompletedDownload["retryParts"] = [];
+  let prepared = 0;
+  for (const [index, { label, rows }] of parts.entries()) {
+    const prefix = `ZIP ${index + 1} of ${parts.length}: ${label}`;
+    const download = async () => {
+      onProgress?.(`${prefix} — preparing…`);
+      const result = await buildExport({
+        rows,
+        label,
+        includeManifest: submissions.length > 1,
+        onProgress: ({ completed, total }) => onProgress?.(`${prefix} — ${completed} of ${total}`),
+      });
+      saveAs(result.blob, result.fileName);
+      return result.manifest
+        .filter((entry) => entry.warnings)
+        .map((entry) => `${entry.fileName}: ${entry.warnings}`);
+    };
+
+    try {
+      warnings.push(...(await download()));
+      prepared++;
+    } catch (error) {
+      if (parts.length === 1) throw error;
+      warnings.push(`${label}: ${error instanceof Error ? error.message : "Download failed."}`);
+    }
+    // Browsers may silently suppress later saves. Rebuild on demand instead of
+    // retaining every ZIP blob in memory while the dialog remains open.
+    if (parts.length > 1) {
+      retryParts.push({
+        label,
+        retry: async () => {
+          const issues = await download();
+          if (issues.length) throw new Error(issues.join("\n"));
+        },
+      });
+    }
+  }
+  if (!prepared) warnings.unshift("No ZIPs could be prepared. Retry the affected parts below.");
+  return { warnings, retryParts };
 };

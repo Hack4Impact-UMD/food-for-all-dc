@@ -79,6 +79,67 @@ The system handles client intake, delivery scheduling, route optimization, and r
 
 ---
 
+## TEFAP downloads and private archive
+
+Active Admin, Manager and Client Intake users can open **Download TEFAP Forms**.
+Preview and ZIP downloads use saved submissions and their original template version,
+not current profile answers or a Drive login. A certification flag by itself is not
+a saved form. Signatures added outside the app are not captured.
+Up to 300 forms go in one ZIP; larger requests split by saved ward (or Unknown
+ward), then into parts of at most 300. Check the manifest and warnings. Retry
+individual parts if the browser blocks multiple downloads. Protect downloaded
+copies separately from the app.
+
+### Deployment and first connection
+
+1. Confirm organizational approval and the FFA account's exclusive ownership
+   of the restricted **TEFAP Forms** My Drive folder. The server pins its ID.
+   Enable Drive and Picker APIs. Configure an internal web OAuth client with
+   the app's JavaScript origin and `drive.file`; restrict the browser Picker
+   key to the app's origins and Picker API. Set the three browser variables in
+   [the environment example](my-app/.env.example); CI uses `FFA_GOOGLE_PICKER_API_KEY`
+   and `FFA_GOOGLE_DRIVE_CLIENT_ID` plus the project number.
+2. In Secret Manager, store the OAuth web client JSON in
+   `TEFAP_DRIVE_OAUTH_CREDENTIALS`. Create a separate empty secret named
+   `TEFAP_DRIVE_REFRESH_TOKEN`. Grant the Functions runtime service account
+   Secret Accessor on both and Secret Version Adder **only** on the refresh
+   secret. Never put these values in frontend configuration. Confirm the
+   runtime can use Firestore and Firebase Auth. Grant Storage Object Viewer on
+   the Firebase Storage bucket with the IAM condition
+   `resource.name.startsWith("projects/_/buckets/food-for-all-dc-ffa.firebasestorage.app/objects/tefap-forms/")`
+   so the runtime can read blank PDF templates without access to other objects.
+3. With Node 22, run `npm ci` in `my-app`, then `npm ci --prefix functions-tefap`
+   and `npm test --prefix functions-tefap`. The separate TypeScript Functions
+   codebase compiles the same PDF renderer as the browser. Deploy rules, both
+   Functions codebases and hosting together after testing. Live Drive calls
+   are disabled in the emulator.
+4. An Admin opens **Upload TEFAP Forms → Archive settings → Connect Google Drive**, authorizes with the owner account
+   and selects the folder within ten minutes. The backend verifies offline
+   access, ownership and private permissions and writes and removes a synthetic
+   test PDF. Confirm with a synthetic submission before accepting client data.
+   If access is revoked, reconnect. If Google does not return a refresh token,
+   revoke the prior grant in the owner's account and repeat setup. After
+   successful reconnection retire unused secret versions, retaining the
+   version referenced by `tefapDrive/connection`.
+
+### Recovery and historical forms
+
+Saving a completed form on a client profile automatically starts archiving after
+both the submission and certification are saved. No separate upload or approval
+is needed. Archiving failure does not undo either save. Retry from the profile
+or select missing, failed or interrupted submissions under **Archive settings**
+as Admin. Review template availability, version, answers
+and certification completion before approving any historical upload. Investigate
+flagged submissions separately; do not invent missing answers. Allow an active
+job to finish before retrying (about three minutes). A reserved Drive file ID
+lets a retry recover an interrupted upload without duplicating it. Downloading
+or previewing never queues an archive. Keep original templates available.
+
+Drive PDFs use `Client Name - TEFAP - YYYY-MM-DD - v2.pdf`, using the saved
+name, Eastern submission date and template version. Names are visible in Drive
+search and recent files. File IDs and submission metadata distinguish records
+even when their displayed filenames match.
+
 ## 🏗️ Project Structure
 
 ```
@@ -96,6 +157,7 @@ food-for-all-dc/
 │   │   ├── types/             # TypeScript definitions
 │   │   └── utils/             # Utility functions
 │   ├── functions-python/      # Python Cloud Functions
+│   ├── functions-tefap/       # Private Google Drive archiving (Node 22)
 │   ├── package.json           # Frontend dependencies
 │   └── firebase.json          # Firebase configuration
 ├── clean-code archive/        # Documentation archive

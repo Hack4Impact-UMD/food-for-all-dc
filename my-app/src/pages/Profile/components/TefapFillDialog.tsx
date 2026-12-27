@@ -21,16 +21,16 @@ import {
   Typography,
 } from "@mui/material";
 import DownloadIcon from "@mui/icons-material/Download";
-import { saveAs } from "file-saver";
+import { submissionFileName, zipCompletedPdf } from "../../TefapForms/tefapExport";
 import type {
   TefapActor,
-  TefapFieldValue,
   TefapForm,
   TefapPdfInspection,
   TefapSubmission,
 } from "../../../types/tefap-types";
 import type { ClientProfile } from "../../../types/client-types";
 import { tefapFormService } from "../../../services/tefap-form-service";
+import { archiveSubmission } from "../../../services/tefap-archive-service";
 import {
   defaultCertExpiry,
   tefapSubmissionService,
@@ -112,7 +112,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
   onSubmitted,
 }) => {
   const { user, name } = useAuth();
-  const { showError, showSuccess } = useNotifications();
+  const { showError, showSuccess, showWarning } = useNotifications();
 
   const [step, setStep] = useState(0);
   const [forms, setForms] = useState<TefapForm[]>([]);
@@ -129,17 +129,9 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
   const [issues, setIssues] = useState<string[]>([]);
   const objectUrlRef = useRef("");
 
-  // Id of a submission that committed while a later step failed. Saving is two
-  // writes, and tefapSubmissions is append-only: without this, a failure on the
-  // second write reads as "nothing saved" and the retry records a second
-  // certification for the same client, form and day.
-  const submissionIdRef = useRef("");
-
-  // Mirrors submissionIdRef for rendering. Once the append-only record exists
-  // the answers behind it can no longer change, so every control that edits them
-  // is locked - otherwise an edit made before the retry would reach the PDF and
-  // the client profile while the stored submission kept the old values.
-  const [recorded, setRecorded] = useState(false);
+  // Retain the append-only snapshot so retries resume at the first unfinished step.
+  const [recorded, setRecorded] = useState<TefapSubmission | null>(null);
+  const [profileSaved, setProfileSaved] = useState(false);
 
   const actor: TefapActor = useMemo(
     () => ({
@@ -160,8 +152,8 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
     setPreviewUrl("");
     setFilledBytes(null);
     setIssues([]);
-    submissionIdRef.current = "";
-    setRecorded(false);
+    setRecorded(null);
+    setProfileSaved(false);
     if (objectUrlRef.current) {
       URL.revokeObjectURL(objectUrlRef.current);
       objectUrlRef.current = "";
@@ -275,36 +267,65 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
     }
   }, [selectedForm, showError, templateBytes, values]);
 
-  const handleDownload = useCallback(() => {
-    if (!filledBytes || !selectedForm) return;
+  const handleDownload = useCallback(
+    async (submission: TefapSubmission | null) => {
+      if (!filledBytes || !selectedForm) return;
 
-    saveAs(
-      new Blob([filledBytes], { type: "application/pdf" }),
-      buildFilledFileName(client, selectedForm.name, new Date())
-    );
-  }, [client, filledBytes, selectedForm]);
+      try {
+        const filename = submission
+          ? submissionFileName(submission)
+          : buildFilledFileName(client, selectedForm.name, new Date());
+        await zipCompletedPdf(filename, filledBytes);
+      } catch {
+        showError(
+          "Could not download the ZIP. Retry here or from Previously completed after saving."
+        );
+      }
+    },
+    [client, filledBytes, selectedForm, showError]
+  );
+
+  const finishArchive = useCallback(
+    async (submission: TefapSubmission, download: boolean) => {
+      const zip = download ? handleDownload(submission) : undefined;
+      try {
+        await archiveSubmission(submission);
+      } catch {
+        // Keep the saved review open with an archive-only retry and local download.
+        await zip;
+        return;
+      }
+      await zip;
+      reset();
+      onClose();
+    },
+    [handleDownload, onClose, reset]
+  );
 
   const handleSave = useCallback(async () => {
     if (!selectedForm) return;
 
     setSaving(true);
     try {
-      // Skipped when a previous attempt already recorded the submission and
-      // only the profile write failed.
-      if (!submissionIdRef.current) {
+      let submission = recorded;
+      if (submission && profileSaved) {
+        await finishArchive(submission, false);
+        return;
+      }
+      if (!submission) {
         try {
-          const submission = await tefapSubmissionService.createSubmission(
+          submission = await tefapSubmissionService.createSubmission(
             {
               clientId,
               clientName: `${client.firstName ?? ""} ${client.lastName ?? ""}`.trim(),
+              ward: client.ward,
               form: selectedForm,
               values: toValueList(values),
               certExpiresOn,
             },
             actor
           );
-          submissionIdRef.current = submission.id;
-          setRecorded(true);
+          setRecorded(submission);
         } catch (error) {
           showError(error instanceof Error ? error.message : "Failed to save the TEFAP form.");
           return;
@@ -316,10 +337,13 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
       // otherwise its next save would write back the stale certification date.
       try {
         const { clientService } = await import("../../../services/client-service");
-        await clientService.updateClient(clientId, {
+        // Expiry alone cannot distinguish a correction from an earlier certification.
+        const certification = {
           tefapCert: isTefapCertValid(certExpiresOn),
           tefapCertDate: certExpiresOn,
-        });
+          tefapSubmissionId: submission.id,
+        };
+        await clientService.updateClient(clientId, certification);
       } catch (error) {
         // Deliberately distinct from the message above: the form itself is
         // recorded, and only the profile's certification date is behind.
@@ -331,11 +355,10 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
         return;
       }
 
+      setProfileSaved(true);
       showSuccess("TEFAP form saved.");
       onSubmitted(certExpiresOn);
-      handleDownload();
-      reset();
-      onClose();
+      await finishArchive(submission, true);
     } finally {
       setSaving(false);
     }
@@ -344,10 +367,10 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
     certExpiresOn,
     client,
     clientId,
-    handleDownload,
-    onClose,
+    finishArchive,
     onSubmitted,
-    reset,
+    profileSaved,
+    recorded,
     selectedForm,
     showError,
     showSuccess,
@@ -360,22 +383,22 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
       try {
         const form = await tefapFormService.getForm(submission.formId);
         if (!form) throw new Error("That form's template is no longer available.");
+        if (form.version !== submission.formVersion) {
+          throw new Error("The saved version of that form's template is no longer available.");
+        }
 
         const template = await tefapFormService.getTemplateBytes(form);
         const { fillPdf } = await import("../../../utils/tefapPdf");
-        const { bytes } = await fillPdf(template, form.fields, submission.values);
-
-        saveAs(
-          new Blob([bytes], { type: "application/pdf" }),
-          buildFilledFileName(client, submission.formName, submission.submittedAt)
-        );
+        const { bytes, warnings } = await fillPdf(template, form.fields, submission.values);
+        if (warnings.length) showWarning(warnings.map(({ message }) => message).join("; "));
+        await zipCompletedPdf(submissionFileName(submission), bytes);
       } catch (error) {
         showError(error instanceof Error ? error.message : "Failed to rebuild that form.");
       } finally {
         setLoading(false);
       }
     },
-    [client, showError]
+    [showError, showWarning]
   );
 
   const handleClose = useCallback(() => {
@@ -483,7 +506,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
                             {submission.submittedBy.name}
                           </Typography>
                         </Box>
-                        <Tooltip title="Download a copy">
+                        <Tooltip title="Download ZIP">
                           <IconButton
                             size="small"
                             onClick={() => void handleRedownload(submission)}
@@ -537,7 +560,14 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
               </Alert>
             )}
 
-            {recorded && (
+            {profileSaved && !saving && (
+              <Alert severity="warning">
+                The form and certification date were saved, but archiving to Drive failed. Retry the
+                archive or close this dialog. You can still download the ZIP.
+              </Alert>
+            )}
+
+            {recorded && !profileSaved && !saving && (
               <Alert severity="info">
                 This form is already recorded and its answers can no longer be changed. Only the
                 client&apos;s certification date is still to be updated. To correct an answer,
@@ -558,7 +588,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
                   type="date"
                   value={certExpiresOn}
                   onChange={(event) => setCertExpiresOn(event.target.value)}
-                  disabled={recorded}
+                  disabled={saving || !!recorded}
                   InputLabelProps={{ shrink: true }}
                   helperText={
                     selectedForm.effectiveTo
@@ -572,10 +602,10 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
                     size="small"
                     variant="outlined"
                     startIcon={<DownloadIcon />}
-                    onClick={handleDownload}
+                    onClick={() => void handleDownload(recorded)}
                     sx={secondaryButtonSx}
                   >
-                    PDF
+                    Download ZIP
                   </Button>
                 </Stack>
               </Stack>
@@ -592,7 +622,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
       </DialogContent>
       <DialogActions>
         <Button onClick={handleClose} disabled={saving} sx={quietButtonSx}>
-          Cancel
+          {profileSaved ? "Close" : "Cancel"}
         </Button>
         {step === 1 && (
           <>
@@ -629,7 +659,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
               }
               sx={primaryButtonSx}
             >
-              {saving ? "Saving..." : recorded ? "Retry" : "Save"}
+              {saving ? "Saving..." : profileSaved ? "Retry archive" : recorded ? "Retry" : "Save"}
             </Button>
           </>
         )}

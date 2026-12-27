@@ -34,6 +34,7 @@ jest.mock("firebase/firestore", () => ({
 import {
   defaultCertExpiry,
   keepLatestPerClient,
+  listAllSubmissions,
   tefapSubmissionService,
 } from "./tefap-submission-service";
 
@@ -129,6 +130,7 @@ describe("createSubmission", () => {
       {
         clientId: "c1",
         clientName: "Jane Doe",
+        ward: " 4 ",
         form: { id: "f1", name: "FY26 Income Certification", version: 2 },
         values: [{ field: "name", value: "Jane Doe" }],
         certExpiresOn: "2027-01-01",
@@ -140,6 +142,8 @@ describe("createSubmission", () => {
     expect(written.formName).toBe("FY26 Income Certification");
     expect(written.formVersion).toBe(2);
     expect(written.clientName).toBe("Jane Doe");
+    expect(written.ward).toBe("4");
+    expect(created.ward).toBe("4");
     expect(written.submittedBy).toEqual(actor);
     expect(created.id).toBe("s99");
   });
@@ -174,6 +178,22 @@ describe("createSubmission", () => {
 });
 
 describe("listSubmissions", () => {
+  it("lists corrections and originals with their own ward snapshots", async () => {
+    mockGetDocs.mockResolvedValue(
+      snapshotOf([
+        { id: "new", data: { clientId: "c1", ward: "2", supersedesId: "old" } },
+        { id: "old", data: { clientId: "c1" } },
+      ])
+    );
+
+    const rows = await listAllSubmissions();
+    expect(mockWhere).not.toHaveBeenCalled();
+    expect(rows.map(({ id, ward }) => [id, ward])).toEqual([
+      ["new", "2"],
+      ["old", undefined],
+    ]);
+  });
+
   it("queries by formId when one is given", async () => {
     await tefapSubmissionService.listSubmissions({ formId: "f1" });
 
