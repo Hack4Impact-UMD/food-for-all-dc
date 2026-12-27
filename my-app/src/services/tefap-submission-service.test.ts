@@ -130,6 +130,7 @@ describe("createSubmission", () => {
       {
         clientId: "c1",
         clientName: "Jane Doe",
+        clientLastName: "Doe",
         ward: " 4 ",
         form: { id: "f1", name: "FY26 Income Certification", version: 2 },
         values: [{ field: "name", value: "Jane Doe" }],
@@ -142,6 +143,8 @@ describe("createSubmission", () => {
     expect(written.formName).toBe("FY26 Income Certification");
     expect(written.formVersion).toBe(2);
     expect(written.clientName).toBe("Jane Doe");
+    expect(written.clientLastName).toBe("Doe");
+    expect(created.clientLastName).toBe("Doe");
     expect(written.ward).toBe("4");
     expect(created.ward).toBe("4");
     expect(written.submittedBy).toEqual(actor);

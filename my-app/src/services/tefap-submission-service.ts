@@ -32,6 +32,7 @@ import type { TefapActor, TefapFieldValue, TefapForm, TefapSubmission } from "..
 export interface CreateTefapSubmissionInput {
   clientId: string;
   clientName: string;
+  clientLastName?: string;
   ward?: string;
   form: Pick<TefapForm, "id" | "name" | "version">;
   values: TefapFieldValue[];
@@ -54,6 +55,7 @@ const mapSubmission = (id: string, raw: Record<string, unknown>): TefapSubmissio
   id,
   clientId: (raw.clientId as string) ?? "",
   clientName: (raw.clientName as string) ?? "",
+  clientLastName: typeof raw.clientLastName === "string" ? raw.clientLastName.trim() : undefined,
   ward: typeof raw.ward === "string" ? raw.ward.trim() || undefined : undefined,
   formId: (raw.formId as string) ?? "",
   formName: (raw.formName as string) ?? "",
@@ -109,6 +111,7 @@ class TefapSubmissionService {
     const record = {
       clientId: input.clientId,
       clientName: input.clientName,
+      ...(input.clientLastName?.trim() ? { clientLastName: input.clientLastName.trim() } : {}),
       ...(input.ward?.trim() ? { ward: input.ward.trim() } : {}),
       formId: input.form.id,
       formName: input.form.name,

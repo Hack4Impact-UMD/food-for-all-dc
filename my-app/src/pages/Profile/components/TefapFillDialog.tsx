@@ -318,6 +318,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
             {
               clientId,
               clientName: `${client.firstName ?? ""} ${client.lastName ?? ""}`.trim(),
+              clientLastName: client.lastName,
               ward: client.ward,
               form: selectedForm,
               values: toValueList(values),

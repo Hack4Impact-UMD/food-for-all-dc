@@ -132,6 +132,7 @@ export interface TefapSubmission {
   clientId: string;
   /** Denormalized so the admin list and ZIP filenames avoid an N+1 read. */
   clientName: string;
+  clientLastName?: string;
   /** Ward at submission time; older records may not include it. */
   ward?: string;
   formId: string;

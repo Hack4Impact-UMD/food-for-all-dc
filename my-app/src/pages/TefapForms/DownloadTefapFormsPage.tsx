@@ -16,6 +16,7 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  TableSortLabel,
   TextField,
   Typography,
 } from "@mui/material";
@@ -23,6 +24,9 @@ import ClearIcon from "@mui/icons-material/Clear";
 import DownloadIcon from "@mui/icons-material/Download";
 import FolderZipIcon from "@mui/icons-material/FolderZip";
 import RefreshIcon from "@mui/icons-material/Refresh";
+import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
+import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
+import UnfoldMoreIcon from "@mui/icons-material/UnfoldMore";
 import { TableVirtuoso, type TableComponents } from "react-virtuoso";
 import { Link as RouterLink } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
@@ -35,22 +39,20 @@ import { deliveryDate } from "../../utils/deliveryDate";
 import { validateRequired } from "../../utils/tefapFields";
 import { downloadCompletedForms, previewCompletedForm } from "./tefapExport";
 import TefapDriveSettings from "./TefapDriveSettings";
-import {
-  cardSx,
-  pageContainerSx,
-  pageTitleSx,
-  primaryButtonSx,
-  secondaryButtonSx,
-} from "./tefapStyles";
+import { pageContainerSx, pageTitleSx, primaryButtonSx, secondaryButtonSx } from "./tefapStyles";
 
 type Statuses = Awaited<ReturnType<typeof getArchiveStatuses>>;
 type DownloadResult = Awaited<ReturnType<typeof downloadCompletedForms>>;
+type SortColumn = "Selection" | "Client" | "Form" | "Submitted" | "Archive";
+const collator = new Intl.Collator("en-US", { numeric: true, sensitivity: "base" });
+const archiveLabel = (statuses: Statuses | null | undefined, id: string) =>
+  statuses ? (statuses[id] ?? "Not archived") : statuses === null ? "Unknown" : "Loading…";
 const tableSx = { tableLayout: "fixed", borderCollapse: "separate", minWidth: 760 };
 
 function Columns({ archive }: { archive: boolean }) {
   return (
     <colgroup>
-      <col style={{ width: 48 }} />
+      <col style={{ width: 80 }} />
       <col style={{ width: "20%" }} />
       <col />
       <col style={{ width: "25%" }} />
@@ -69,7 +71,35 @@ const tableComponents: TableComponents<TefapSubmission[], boolean> = {
     </TableBody>
   ),
   Table: ({ context, children, style }) => (
-    <Table size="small" aria-label="Completed TEFAP forms" style={style} sx={tableSx}>
+    <Table
+      size="small"
+      aria-label="Completed TEFAP forms"
+      style={style}
+      sx={{
+        ...tableSx,
+        "& > thead th": {
+          bgcolor: "var(--color-background-green-tint)",
+          color: "var(--color-primary)",
+          fontWeight: 700,
+          borderBottom: "2px solid var(--color-border-medium)",
+          py: 1.5,
+          whiteSpace: "nowrap",
+        },
+        "& .MuiTableSortLabel-root": { fontWeight: "inherit", gap: 0.75 },
+        "& tbody > tr:has(> td.MuiTableCell-paddingCheckbox)": {
+          "&:hover, &:has(> td.MuiTableCell-paddingCheckbox input:checked)": {
+            bgcolor: "var(--color-background-green-light)",
+          },
+          "&:hover": {
+            outline: "2.5px solid var(--color-primary)",
+            outlineOffset: "-2.5px",
+          },
+        },
+        "& a": { color: "var(--color-primary-darker)", fontWeight: "bold" },
+        "& .MuiLink-root": { color: "var(--color-primary-darker)", textDecoration: "none" },
+        "& .MuiLink-root:hover": { textDecoration: "underline" },
+      }}
+    >
       <Columns archive={context} />
       {children}
     </Table>
@@ -84,8 +114,20 @@ const tableComponents: TableComponents<TefapSubmission[], boolean> = {
   TableBody: React.forwardRef(function Body({ context, ...props }, ref) {
     return <TableBody {...props} ref={ref} />;
   }),
+  TableRow: ({ context, item, ...props }) => (
+    <TableRow
+      {...props}
+      sx={{ bgcolor: props["data-index"] % 2 === 0 ? "rgb(243, 243, 243)" : "rgb(249, 249, 249)" }}
+    />
+  ),
 };
 const formLabel = (s: TefapSubmission) => `${s.formName || s.formId} v${s.formVersion}`;
+function surname(s: TefapSubmission) {
+  if (s.clientLastName) return s.clientLastName;
+  // Older submissions saved only the display name, sometimes with a family note.
+  const name = s.clientName.replace(/\s*\([^()]*\)\s*$/, "").trim();
+  return name.slice(name.lastIndexOf(" ") + 1);
+}
 const formKey = (s: TefapSubmission) => `${s.formId}:${s.formVersion}`;
 const templateFor = (s: TefapSubmission, forms: TefapForm[]) =>
   forms.find((f) => f.id === s.formId && f.version === s.formVersion) ??
@@ -190,6 +232,10 @@ export default function DownloadTefapFormsPage({
   const [loadFailed, setLoadFailed] = useState(false);
   const [filters, setFilters] = useState({ client: "", form: "", from: "", to: "" });
   const [tableHeight, setTableHeight] = useState(0);
+  const [sort, setSort] = useState<{ column: SortColumn; direction: "asc" | "desc" }>({
+    column: "Client",
+    direction: "asc",
+  });
   const [selection, setSelection] = useState(new Set<string>());
   const [review, setReview] = useState(false);
   const [summary, setSummary] = useState("");
@@ -243,6 +289,8 @@ export default function DownloadTefapFormsPage({
       return day && day >= filters.from && (!filters.to || day <= filters.to);
     });
   }, [filters, records]);
+  const sortSelection = sort.column === "Selection" ? selection : undefined;
+  const sortStatuses = sort.column === "Archive" ? statuses : undefined;
   const clientGroups = useMemo(() => {
     const groups = new Map<string, TefapSubmission[]>();
     for (const submission of matches) {
@@ -253,14 +301,63 @@ export default function DownloadTefapFormsPage({
       if (group) group.push(submission);
       else groups.set(key, [submission]);
     }
-    return Array.from(groups.values());
-  }, [matches]);
+    const clients = Array.from(groups.values());
+    if (sort.column === "Submitted" && sort.direction === "desc") return clients;
+    const compare = (a: TefapSubmission, b: TefapSubmission) => {
+      if (sort.direction === "desc") [a, b] = [b, a];
+      switch (sort.column) {
+        case "Selection":
+          return Number(sortSelection?.has(a.id)) - Number(sortSelection?.has(b.id));
+        case "Client":
+          return (
+            collator.compare(surname(a), surname(b)) || collator.compare(a.clientName, b.clientName)
+          );
+        case "Form":
+          return collator.compare(formLabel(a), formLabel(b));
+        case "Submitted":
+          return a.submittedAt.getTime() - b.submittedAt.getTime();
+        case "Archive":
+          return collator.compare(
+            archiveLabel(sortStatuses, a.id),
+            archiveLabel(sortStatuses, b.id)
+          );
+      }
+    };
+    // Rank each client by the first form in its sorted group.
+    if (sort.column !== "Client") {
+      for (const group of clients) group.sort(compare);
+    }
+    return clients.sort((a, b) => compare(a[0], b[0]));
+  }, [matches, sort, sortSelection, sortStatuses]);
   const selected = useMemo(() => matches.filter((s) => selection.has(s.id)), [matches, selection]);
   const filter = (key: keyof typeof filters, value: string) => {
     setFilters({ ...filters, [key]: value });
     setSelection(new Set());
     setResult(undefined);
   };
+
+  function sortLabel(column: SortColumn) {
+    const active = sort.column === column;
+    const Arrow = !active
+      ? UnfoldMoreIcon
+      : sort.direction === "asc"
+        ? KeyboardArrowUpIcon
+        : KeyboardArrowDownIcon;
+    return (
+      <TableSortLabel
+        active={active}
+        direction={active ? sort.direction : "asc"}
+        IconComponent={() => null}
+        aria-label={column === "Selection" ? "Sort by selection" : column}
+        onClick={() =>
+          setSort({ column, direction: active && sort.direction === "asc" ? "desc" : "asc" })
+        }
+      >
+        {column !== "Selection" && column}
+        <Arrow fontSize="small" />
+      </TableSortLabel>
+    );
+  }
 
   async function run(message: string, operation: () => Promise<void>) {
     setProgress(message);
@@ -437,9 +534,15 @@ export default function DownloadTefapFormsPage({
               ))}
             </Alert>
           )}
-          <Paper variant="outlined" sx={cardSx}>
+          <Paper
+            sx={{
+              boxShadow: "0 4px 12px rgba(0,0,0,0.05)",
+              borderRadius: "12px",
+              overflow: "hidden",
+            }}
+          >
             <TableVirtuoso
-              key={JSON.stringify(filters)}
+              key={JSON.stringify([filters, sort])}
               style={{ height: matches.length ? tableHeight || "55vh" : 110, maxHeight: "55vh" }}
               totalListHeightChanged={setTableHeight}
               data={clientGroups}
@@ -449,7 +552,10 @@ export default function DownloadTefapFormsPage({
               overscan={200}
               fixedHeaderContent={() => (
                 <TableRow>
-                  <TableCell padding="checkbox">
+                  <TableCell
+                    padding="checkbox"
+                    sortDirection={sort.column === "Selection" && sort.direction}
+                  >
                     <Checkbox
                       inputProps={{ "aria-label": "Select all matching submissions" }}
                       disabled={busy || !matches.length}
@@ -459,11 +565,18 @@ export default function DownloadTefapFormsPage({
                         setSelection(new Set(checked ? matches.map((s) => s.id) : []))
                       }
                     />
+                    {sortLabel("Selection")}
                   </TableCell>
-                  <TableCell>Client</TableCell>
-                  <TableCell>Form</TableCell>
-                  <TableCell>Submitted</TableCell>
-                  {manageArchive && <TableCell>Archive</TableCell>}
+                  {(["Client", "Form", "Submitted", "Archive"] as const).map((column) =>
+                    column === "Archive" && !manageArchive ? null : (
+                      <TableCell
+                        key={column}
+                        sortDirection={sort.column === column && sort.direction}
+                      >
+                        {sortLabel(column)}
+                      </TableCell>
+                    )
+                  )}
                   <TableCell>Download</TableCell>
                 </TableRow>
               )}
@@ -520,15 +633,7 @@ export default function DownloadTefapFormsPage({
                       <TableCell>
                         {s.submittedAt.toLocaleString("en-US", { timeZone: deliveryDate.zone })}
                       </TableCell>
-                      {manageArchive && (
-                        <TableCell>
-                          {statuses
-                            ? (statuses[s.id] ?? "Not archived")
-                            : statuses === null
-                              ? "Unknown"
-                              : "Loading…"}
-                        </TableCell>
-                      )}
+                      {manageArchive && <TableCell>{archiveLabel(statuses, s.id)}</TableCell>}
                       <TableCell>
                         <IconButton
                           aria-label={`Download ZIP for ${label}`}

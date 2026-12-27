@@ -127,6 +127,57 @@ it("links each client to their own profile without linking incomplete records to
   ]);
 });
 
+it("sorts the visible columns without splitting clients or changing selected forms", async () => {
+  mockList.mockResolvedValueOnce([
+    original,
+    { ...correction, formName: "Alpha" },
+    { ...original, id: "three", clientId: "456", clientName: "Alex Zane", formName: "Beta" },
+  ]);
+  mockStatuses.mockResolvedValueOnce({ one: "archived", two: "failed" });
+  open(UserType.Admin, "/tefap/archive");
+  await screen.findByText("archived");
+  const order = () => screen.getAllByRole("link").map((link) => link.textContent);
+  const sort = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const forms = () => screen.getAllByTitle("Open PDF in a new tab").map((link) => link.textContent);
+  expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+  expect(forms()).toEqual(["Alpha v1", "Older v1", "Beta v1"]);
+  fireEvent.click(screen.getByLabelText(/Select Alex /));
+  sort("Client");
+  expect(order()).toEqual(["Alex Zane", "Sample Client"]);
+  sort("Client");
+  expect(order()).toEqual(["Sample Client", "Alex Zane"]);
+  sort("Submitted");
+  expect(forms()).toEqual(["Older v1", "Alpha v1", "Beta v1"]);
+  sort("Form");
+  expect(forms()).toEqual(["Alpha v1", "Older v1", "Beta v1"]);
+  sort("Form");
+  expect(forms()).toEqual(["Older v1", "Alpha v1", "Beta v1"]);
+  sort("Archive");
+  sort("Archive");
+  expect(forms()).toEqual(["Beta v1", "Alpha v1", "Older v1"]);
+  sort("Sort by selection");
+  expect(order()).toEqual(["Sample Client", "Alex Zane"]);
+  sort("Sort by selection");
+  expect(order()).toEqual(["Alex Zane", "Sample Client"]);
+  expect(screen.getByLabelText(/Select Alex /)).toHaveProperty("checked", true);
+  expect(screen.getByText("1 selected")).toBeTruthy();
+});
+
+it("defaults to surname order using saved compound names and ignoring legacy family notes", async () => {
+  mockList.mockResolvedValueOnce([
+    original,
+    { ...original, id: "b", clientId: "b", clientName: "Zoe Brown (fam)" },
+    { ...original, id: "a", clientId: "a", clientName: "Zoe Al Smith", clientLastName: "Al Smith" },
+  ]);
+  open(UserType.Manager);
+  const links = await screen.findAllByRole("link");
+  expect(links.map((link) => link.textContent)).toEqual([
+    "Zoe Al Smith",
+    "Zoe Brown (fam)",
+    "Sample Client",
+  ]);
+});
+
 it("previews the newest correction separately from ZIP download even without Drive", async () => {
   open(UserType.ClientIntake);
   const links = await screen.findAllByRole("button", { name: "Older v1" });
