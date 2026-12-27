@@ -87,7 +87,7 @@ not current profile answers or a Drive login. A certification flag by itself is 
 a saved form. Signatures added outside the app are not captured.
 Downloads intentionally use ZIPs with individual PDFs instead of the old merged
 print PDF. Up to 300 forms go in one ZIP; larger requests split by saved ward (or Unknown
-ward), then into parts of at most 300. Check the manifest and warnings. Retry
+ward), then into parts of at most 300. ZIPs contain only PDFs. Check on-screen warnings. Retry
 individual parts if the browser blocks multiple downloads. Protect downloaded
 copies separately from the app.
 

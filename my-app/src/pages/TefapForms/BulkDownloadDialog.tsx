@@ -165,7 +165,7 @@ const BulkDownloadDialog: React.FC<BulkDownloadDialogProps> = ({ open, forms, on
               {counting ? "Counting..." : `${submissions.length} completed form(s) selected.`}
             </Typography>
             <Typography variant="body2">
-              ZIP of individual PDFs. Bulk downloads include a CSV manifest.
+              ZIP containing only individual PDFs.
             </Typography>
             {submissions.length > ZIP_DOCUMENT_LIMIT && (
               <Alert severity="info" sx={{ mt: 1 }}>

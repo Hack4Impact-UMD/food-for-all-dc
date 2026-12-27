@@ -5,7 +5,6 @@ import {
   ZIP_DOCUMENT_LIMIT,
   buildExport,
   downloadCompletedForms,
-  manifestToCsv,
   planDownloadParts,
   previewCompletedForm,
   submissionFileName,
@@ -111,8 +110,7 @@ describe("uniqueFileNames", () => {
 
   // The suffix a repeat generates can itself be a name the list already holds,
   // which would put back the collision this exists to remove - and jszip drops
-  // the loser silently, so a client's form vanishes while the manifest still
-  // lists it.
+  // the loser silently.
   it("skips past a suffix that is already taken", () => {
     expect(uniqueFileNames(["a.pdf", "a.pdf", "a_2.pdf"])).toEqual([
       "a.pdf",
@@ -129,46 +127,6 @@ describe("uniqueFileNames", () => {
 
   it("handles a name with no extension", () => {
     expect(uniqueFileNames(["report", "report"])).toEqual(["report", "report_2"]);
-  });
-});
-
-describe("manifestToCsv", () => {
-  it("writes a header and one row per document", () => {
-    const csv = manifestToCsv([
-      {
-        client: "=SUM(1,2)",
-        clientId: "c1",
-        form: "FY26",
-        formVersion: 1,
-        submittedAt: "2026-03-04",
-        certExpiresOn: "2027-03-04",
-        submittedBy: "Casey",
-        fileName: "Jane Doe_FY26_2026-03-04.pdf",
-        warnings: "",
-      },
-    ]);
-
-    expect(csv.split("\n")).toHaveLength(2);
-    expect(csv).toContain("Client,Client ID,Form");
-    expect(csv).toContain(`"'=SUM(1,2)"`);
-  });
-
-  it("quotes a value containing a comma", () => {
-    const csv = manifestToCsv([
-      {
-        client: "Doe, Jane",
-        clientId: "c1",
-        form: "FY26",
-        formVersion: 1,
-        submittedAt: "",
-        certExpiresOn: "",
-        submittedBy: "",
-        fileName: "",
-        warnings: "",
-      },
-    ]);
-
-    expect(csv).toContain('"Doe, Jane"');
   });
 });
 
@@ -199,12 +157,11 @@ describe("buildExport", () => {
     }
   });
 
-  it("puts one file per client plus a manifest in a ZIP", async () => {
+  it("puts only the completed PDFs in a bulk ZIP", async () => {
     const result = await buildExport({ rows: rowsOf(2), loadTemplate });
     const zip = await JSZip.loadAsync(await blobBytes(result.blob));
 
-    expect(Object.keys(zip.files)).toHaveLength(3);
-    expect(zip.files["manifest.csv"]).toBeDefined();
+    expect(Object.keys(zip.files)).toEqual([expect.stringMatching(/\.pdf$/), expect.stringMatching(/\.pdf$/)]);
     expect(result.fileName).toMatch(/\.zip$/);
   });
 
@@ -228,7 +185,7 @@ describe("buildExport", () => {
   });
 
   // One unusable record should not cost an admin the other several hundred.
-  it("skips a document that cannot be rebuilt and records it in the manifest", async () => {
+  it("reports a warning only for the skipped document", async () => {
     let call = 0;
     const flaky = async () => {
       call += 1;
@@ -239,8 +196,7 @@ describe("buildExport", () => {
     const result = await buildExport({ rows: rowsOf(3), loadTemplate: flaky });
 
     expect(result.documentCount).toBe(2);
-    expect(result.manifest).toHaveLength(3);
-    expect(result.manifest[1].warnings).toContain("NOT EXPORTED");
+    expect(result.warnings).toEqual([expect.stringContaining("NOT EXPORTED: template gone")]);
   });
 
   it("fails loudly when nothing at all could be rebuilt", async () => {
@@ -294,7 +250,7 @@ describe("completed form downloads", () => {
     expect(Object.keys((await readZip()).files)).toEqual([submissionFileName(submission())]);
   });
 
-  it("preserves same-day corrections and reports unavailable templates in the manifest", async () => {
+  it("keeps same-day corrections in the ZIP and reports unavailable templates separately", async () => {
     const result = await downloadCompletedForms(
       [submission(), submission({ id: "s2", supersedesId: "s1" }), submission({ formVersion: 2 })],
       [form()]
@@ -302,7 +258,7 @@ describe("completed form downloads", () => {
     const zip = await readZip();
     expect(zip.file(/\.pdf$/)).toHaveLength(2);
     expect(result.warnings).toEqual([expect.stringContaining("v2 is unavailable")]);
-    expect(await zip.files["manifest.csv"].async("text")).toContain("NOT EXPORTED");
+    expect(Object.keys(zip.files)).toHaveLength(2);
     expect(mockLoad).toHaveBeenCalledTimes(2);
   });
 

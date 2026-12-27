@@ -1,9 +1,8 @@
 import { saveAs } from "file-saver";
 import { tefapFormService } from "../../services/tefap-form-service";
 import type { TefapForm, TefapSubmission } from "../../types/tefap-types";
-import type { TefapFillWarning } from "../../utils/tefapPdf";
 import { ServiceError } from "../../utils/serviceError";
-import { escapeCsvFormulaValue, sanitizeFilename } from "../../utils/csvExport";
+import { sanitizeFilename } from "../../utils/csvExport";
 import { deliveryDate } from "../../utils/deliveryDate";
 
 // JSZip holds the source PDFs and assembled ZIP in memory at the same time.
@@ -23,20 +22,7 @@ export interface TefapExportResult {
   blob: Blob;
   fileName: string;
   documentCount: number;
-  /** One row per document, whether or not it had problems. */
-  manifest: TefapManifestRow[];
-}
-
-export interface TefapManifestRow {
-  client: string;
-  clientId: string;
-  form: string;
-  formVersion: number;
-  submittedAt: string;
-  certExpiresOn: string;
-  submittedBy: string;
-  fileName: string;
-  warnings: string;
+  warnings: string[];
 }
 
 /** Filename for one client's completed form. */
@@ -81,52 +67,11 @@ export const uniqueFileNames = (names: string[]): string[] => {
   });
 };
 
-const manifestRow = (
-  row: TefapExportRow,
-  fileName: string,
-  warnings: TefapFillWarning[]
-): TefapManifestRow => ({
-  client: row.submission.clientName,
-  clientId: row.submission.clientId,
-  form: row.submission.formName,
-  formVersion: row.submission.formVersion,
-  submittedAt: row.submission.submittedAt.toISOString(),
-  certExpiresOn: row.submission.certExpiresOn ?? "",
-  submittedBy: row.submission.submittedBy.name,
-  fileName,
-  warnings: warnings.map((warning) => warning.message).join("; "),
-});
-
-export const manifestToCsv = (rows: TefapManifestRow[]): string => {
-  const columns: Array<[keyof TefapManifestRow, string]> = [
-    ["client", "Client"],
-    ["clientId", "Client ID"],
-    ["form", "Form"],
-    ["formVersion", "Form version"],
-    ["submittedAt", "Submitted (UTC)"],
-    ["certExpiresOn", "Certification expires"],
-    ["submittedBy", "Submitted by"],
-    ["fileName", "File"],
-    ["warnings", "Warnings"],
-  ];
-
-  const escape = (value: unknown): string => {
-    const text = escapeCsvFormulaValue(String(value ?? ""));
-    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-  };
-
-  return [
-    columns.map(([, header]) => escape(header)).join(","),
-    ...rows.map((row) => columns.map(([key]) => escape(row[key])).join(",")),
-  ].join("\n");
-};
-
 export interface BuildExportOptions {
   rows: TefapExportRow[];
   loadTemplate?: (form: TefapForm) => Promise<Uint8Array>;
   onProgress?: (progress: TefapExportProgress) => void;
   label?: string;
-  includeManifest?: boolean;
 }
 
 const renderSubmission = async (
@@ -171,13 +116,11 @@ export const previewCompletedForm = async (
 };
 
 const createZip = async (
-  documents: Array<{ name: string; bytes: Uint8Array }>,
-  manifest?: TefapManifestRow[]
+  documents: Array<{ name: string; bytes: Uint8Array }>
 ): Promise<Blob> => {
   const JSZip = (await import("jszip")).default;
   const zip = new JSZip();
   for (const entry of documents) zip.file(entry.name, entry.bytes);
-  if (manifest) zip.file("manifest.csv", manifestToCsv(manifest));
   return zip.generateAsync({ type: "blob" });
 };
 
@@ -191,8 +134,7 @@ export const zipCompletedPdf = async (filename: string, bytes: Uint8Array): Prom
  * Rebuilds every submission and packages the result.
  *
  * A document that fails to fill does not abort the run - one bad record should
- * not cost an admin the other several hundred - it is recorded in the manifest
- * and skipped.
+ * not cost an admin the other several hundred. Report it on screen and skip it.
  */
 export const buildExport = async (options: BuildExportOptions): Promise<TefapExportResult> => {
   const { rows, loadTemplate, onProgress, label = "tefap-forms" } = options;
@@ -209,22 +151,24 @@ export const buildExport = async (options: BuildExportOptions): Promise<TefapExp
 
   const names = uniqueFileNames(rows.map((row) => submissionFileName(row.submission)));
 
-  const manifest: TefapManifestRow[] = [];
+  const warnings: string[] = [];
+  const failures = new Set<string>();
   const documents: Array<{ name: string; bytes: Uint8Array }> = [];
 
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
 
     try {
-      const { bytes, warnings } = await renderSubmission(row, loadTemplate);
+      const { bytes, warnings: issues } = await renderSubmission(row, loadTemplate);
 
       documents.push({ name: names[index], bytes });
-      manifest.push(manifestRow(row, names[index], warnings));
+      if (issues.length) {
+        warnings.push(`${names[index]}: ${issues.map(({ message }) => message).join("; ")}`);
+      }
     } catch (error) {
-      manifest.push({
-        ...manifestRow(row, names[index], []),
-        warnings: `NOT EXPORTED: ${error instanceof Error ? error.message : "unknown error"}`,
-      });
+      const reason = `NOT EXPORTED: ${error instanceof Error ? error.message : "unknown error"}`;
+      failures.add(reason);
+      warnings.push(`${names[index]}: ${reason}`);
     }
 
     onProgress?.({ completed: index + 1, total: rows.length });
@@ -232,21 +176,19 @@ export const buildExport = async (options: BuildExportOptions): Promise<TefapExp
 
   if (documents.length === 0) {
     throw new ServiceError(
-      `None of the selected forms could be rebuilt. ${Array.from(
-        new Set(manifest.map((entry) => entry.warnings))
-      ).join("; ")}`,
+      `None of the selected forms could be rebuilt. ${Array.from(failures).join("; ")}`,
       "tefap/export-all-failed"
     );
   }
 
   return {
-    blob: await createZip(documents, options.includeManifest === false ? undefined : manifest),
+    blob: await createZip(documents),
     fileName:
-      options.includeManifest === false
+      rows.length === 1 && !options.label
         ? names[0].replace(/\.pdf$/i, ".zip")
         : sanitizeFilename(`${label}_${deliveryDate.todayISODateString()}.zip`),
     documentCount: documents.length,
-    manifest,
+    warnings,
   };
 };
 
@@ -314,14 +256,11 @@ export const downloadCompletedForms = async (
       onProgress?.(`${prefix} — preparing…`);
       const result = await buildExport({
         rows,
-        label,
-        includeManifest: submissions.length > 1,
+        label: submissions.length > 1 ? label : undefined,
         onProgress: ({ completed, total }) => onProgress?.(`${prefix} — ${completed} of ${total}`),
       });
       saveAs(result.blob, result.fileName);
-      return result.manifest
-        .filter((entry) => entry.warnings)
-        .map((entry) => `${entry.fileName}: ${entry.warnings}`);
+      return result.warnings;
     };
 
     try {
