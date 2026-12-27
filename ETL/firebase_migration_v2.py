@@ -1228,8 +1228,7 @@ class FirestoreMigration:
 				else:
 					ref.set(data)
 				entry = (ref, data, None)
-			else:
-				cache[entry[0]] = entry
+			cache[entry[0]] = entry
 			cache.setdefault(identity(entry[1]), []).append(entry)
 
 		ref, data, version = entry
@@ -1899,9 +1898,10 @@ class FirestoreMigration:
 
 		other = [text] if text else []
 		standard_types = {
-			"other", "regular", "no special diet", "low sugar", "sugar", "kidney", "kidney friendly",
-			"vegan", "vegetarian", "halal", "microwave", "microwave only", "soft", "soft food", "soft food only",
-			"sodium", "low sodium", "no cooking", "no cooking equipment", "heart", "heart healthy", "heart friendly",
+			"other", "regular", "no special diet", "low sugar", "sugar", "sugar free",
+			"kidney", "kidney friendly", "kidney disease friendly", "vegan", "vegan diet", "vegetarian", "halal",
+			"microwave", "microwave only", "soft", "soft food", "soft food only", "sodium", "low sodium", "low-sodium",
+			"no cooking", "no cooking equipment", "heart", "heart healthy", "heart friendly",
 		}
 		diet_types = [_diet_text(value) for value in _clean_name(diet_type_str).split(",")]
 		for index, value in enumerate(diet_types + text.split(",")):

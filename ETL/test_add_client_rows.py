@@ -306,6 +306,15 @@ class ClientDetailsTests(TestCase):
         for value in ("Regular", "No special diet", "Low sodium", "Heart healthy"):
             self.assertFalse(self.migration.parse_dietary_restrictions(value, "")["other"])
 
+    def test_plain_diet_variants_set_only_their_named_flag(self):
+        for value, flag in (("Kidney disease friendly", "kidneyFriendly"), ("Low-sodium", "lowSodium"),
+                            ("Sugar free", "lowSugar"), ("Vegan diet", "vegan")):
+            with self.subTest(value=value):
+                diet = self.migration.parse_dietary_restrictions(value, "")
+                self.assertTrue(diet[flag])
+                self.assertFalse(diet["other"])
+                self.assertEqual(diet["otherText"], "")
+
     def test_internet_keywords_are_whole_words(self):
         for value in ("Googled it", "Found on websites"):
             row = {"REFERRAL ENTITY": value}
@@ -927,6 +936,29 @@ class CreateOnlyReferralTests(TestCase):
         batch.create.assert_called_once()
         self.assertEqual(batch.create.call_args.args[1]["email"], "two@example.org")
         self.assertFalse(updates)
+
+    def test_staging_lookup_respects_pending_contact_before_conflicting_email(self):
+        migration = self._build_migration([])
+        migration.create_only = False
+        collection = migration.db.collection.return_value
+        first, second = MagicMock(id="first"), MagicMock(id="second")
+        collection.document.side_effect = [first, second]
+        stored = {}
+        first.set.side_effect = stored.update
+        snapshot = MagicMock(reference=first)
+        snapshot.to_dict.side_effect = stored.copy
+        collection.where.return_value.where.return_value.stream.side_effect = lambda: [snapshot] if stored else []
+        cache, updates, batch = {}, {}, MagicMock()
+
+        def resolve(email="", phone=""):
+            row = {"name": "Jane Doe", "organization": "Unity", "email": email, "phone": phone}
+            return migration._resolve_referral(row, cache, batch, updates)
+
+        self.assertEqual(resolve(), "first")
+        self.assertEqual(resolve("jane@example.org", "2025550123"), "first")
+        self.assertEqual(resolve("jdoe@example.org"), "second")
+        self.assertEqual(updates[first][1], {"email": "jane@example.org", "phone": "2025550123"})
+        self.assertEqual(second.set.call_args.args[0]["email"], "jdoe@example.org")
 
     def test_unnamed_agency_cannot_gain_personal_contacts(self):
         migration = self._build_migration([])
