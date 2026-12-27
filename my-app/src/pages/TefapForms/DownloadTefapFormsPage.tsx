@@ -36,7 +36,7 @@ import { tefapFormService } from "../../services/tefap-form-service";
 import { listAllSubmissions } from "../../services/tefap-submission-service";
 import { archiveSubmission, getArchiveStatuses } from "../../services/tefap-archive-service";
 import { deliveryDate } from "../../utils/deliveryDate";
-import { validateRequired } from "../../utils/tefapFields";
+import { reconcileFieldsWithInspection, validateRequired } from "../../utils/tefapFields";
 import { downloadCompletedForms, previewCompletedForm } from "./tefapExport";
 import TefapDriveSettings from "./TefapDriveSettings";
 import { pageContainerSx, pageTitleSx, primaryButtonSx, secondaryButtonSx } from "./tefapStyles";
@@ -237,7 +237,7 @@ export default function DownloadTefapFormsPage({
     direction: "asc",
   });
   const [selection, setSelection] = useState(new Set<string>());
-  const [review, setReview] = useState(false);
+  const [review, setReview] = useState<TefapForm[]>();
   const [summary, setSummary] = useState("");
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
@@ -377,19 +377,46 @@ export default function DownloadTefapFormsPage({
       setResult(await downloadCompletedForms(rows, forms, setProgress));
     });
 
+  const prepareReview = () =>
+    run("Checking templates…", async () => {
+      const ids = new Set(
+        selected.filter((s) => statuses?.[s.id] !== "archived").map((s) => s.formId)
+      );
+      const templates = [];
+      for (const form of forms) {
+        if (!ids.has(form.id)) continue;
+        if (
+          form.storagePath &&
+          form.fields.some((f) => f.type === "checkbox" && f.placement.kind === "acroform")
+        ) {
+          const { inspectPdf } = await import("../../utils/tefapPdf");
+          const inspection = await inspectPdf(await tefapFormService.getTemplateBytes(form));
+          templates.push({
+            ...form,
+            fields: reconcileFieldsWithInspection(form.fields, inspection),
+          });
+        } else {
+          templates.push(form);
+        }
+      }
+      setReview(templates);
+    });
+
   const archive = (ready: TefapSubmission[]) => {
     if (!manageArchive || !statuses || !review) return;
-    setReview(false);
+    setReview(undefined);
     setSummary("");
     void run("Starting archive…", async () => {
       let failed = 0;
+      const reasons = new Set<string>();
       const updated = { ...statuses };
       for (const [index, submission] of ready.entries()) {
         setProgress(`Archiving ${index + 1} of ${ready.length}…`);
         try {
           await archiveSubmission(submission, true);
           updated[submission.id] = "archived";
-        } catch {
+        } catch (error) {
+          if (error instanceof Error && error.message) reasons.add(error.message);
           failed++;
           updated[submission.id] = "failed";
         }
@@ -397,7 +424,7 @@ export default function DownloadTefapFormsPage({
       setStatuses(updated);
       setSummary(
         `${ready.length - failed} archived, ${selected.length - ready.length} skipped, ${failed} failed.` +
-          (failed ? " Review failed submissions to retry." : "")
+          (failed ? ` Review failed submissions. ${Array.from(reasons).join(" ")}` : "")
       );
     });
   };
@@ -485,10 +512,7 @@ export default function DownloadTefapFormsPage({
             <Typography>{matches.length} matching</Typography>
             <Typography>{selected.length} selected</Typography>
             {manageArchive && (
-              <Button
-                disabled={busy || !statuses || !selected.length}
-                onClick={() => setReview(true)}
-              >
+              <Button disabled={busy || !statuses || !selected.length} onClick={prepareReview}>
                 Review selected for archive
               </Button>
             )}
@@ -496,9 +520,9 @@ export default function DownloadTefapFormsPage({
           {manageArchive && review && statuses && (
             <ArchiveReview
               selected={selected}
-              forms={forms}
+              forms={review}
               statuses={statuses}
-              onClose={() => setReview(false)}
+              onClose={() => setReview(undefined)}
               onApprove={archive}
             />
           )}
@@ -527,7 +551,12 @@ export default function DownloadTefapFormsPage({
                 <Button
                   key={part.label}
                   disabled={busy}
-                  onClick={() => run("Retrying ZIP…", part.retry)}
+                  onClick={() =>
+                    run("Retrying ZIP…", async () => {
+                      const warnings = await part.retry();
+                      setResult({ ...result, warnings });
+                    })
+                  }
                 >
                   Retry {part.label}
                 </Button>

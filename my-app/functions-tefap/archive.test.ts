@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PDFDocument } from "pdf-lib";
 import { archiveFilename, checkFolder, isRefreshVersion, uploadOnce } from "./drive";
-import { renderSubmission, staffRole, templatePath } from "./archive";
+import { archiveRequiresAdmin, renderSubmission, staffRole, templatePath } from "./archive";
 import type { TefapForm, TefapSubmission } from "../src/types/tefap-types";
 
 test("accepts the canonical and named project paths only for pinned Drive refresh versions", () => {
@@ -27,6 +27,14 @@ test("new field maps can reuse only the original template's registered PDF", asy
   await assert.rejects(templatePath("remapped", 2, "other/original/blank.pdf", original));
 });
 
+test("localhost uploads and historical review require an admin", () => {
+  assert.equal(archiveRequiresAdmin("http://localhost:3000", false), true);
+  assert.equal(archiveRequiresAdmin("https://app.foodforalldc.org", false), false);
+  assert.equal(archiveRequiresAdmin("https://app.foodforalldc.org", true), true);
+  assert.throws(() => archiveRequiresAdmin(undefined, false));
+  assert.throws(() => archiveRequiresAdmin("https://example.org", false));
+});
+
 test("only active staff can access archives, even with stale claims", () => {
   for (const role of ["Admin", "Manager", "Client Intake"]) {
     assert.equal(staffRole({ role }, false, 100, 99), role.toLowerCase());
@@ -44,7 +52,10 @@ test("only active staff can access archives, even with stale claims", () => {
 
 test("Drive filenames use the saved name, Eastern submission day and template version", () => {
   const date = new Date("2026-12-28T02:00:00Z");
-  assert.equal(archiveFilename(" Jordan / Lee ", date, 2), "Jordan Lee - TEFAP - 2026-12-27 - v2.pdf");
+  assert.equal(
+    archiveFilename(" Jordan / Lee ", date, 2),
+    "Jordan Lee - TEFAP - 2026-12-27 - v2.pdf"
+  );
   assert.equal(archiveFilename("", date, 1), "Unknown client - TEFAP - 2026-12-27 - v1.pdf");
 });
 
@@ -72,7 +83,14 @@ test("a lost create response and a retry use one reserved file ID", async () => 
     });
   };
   const upload = () =>
-    uploadOnce(request, "folder", "reserved", "s", "Jordan Lee - TEFAP - 2026-12-27 - v2.pdf", new Uint8Array([1]));
+    uploadOnce(
+      request,
+      "folder",
+      "reserved",
+      "s",
+      "Jordan Lee - TEFAP - 2026-12-27 - v2.pdf",
+      new Uint8Array([1])
+    );
   await assert.rejects(upload(), /lost response/);
   await upload();
   assert.equal(uploads, 1);
@@ -115,8 +133,12 @@ test("retry after interrupted upload recognizes only the original private file",
   };
   await uploadOnce(request, "folder", "file", "abc", "test.pdf", new Uint8Array([1]));
   assert.equal(calls.length, 1);
-  await assert.rejects(uploadOnce(request, "other", "file", "abc", "test.pdf", new Uint8Array([1])));
-  await assert.rejects(uploadOnce(request, "folder", "file", "xyz", "test.pdf", new Uint8Array([1])));
+  await assert.rejects(
+    uploadOnce(request, "other", "file", "abc", "test.pdf", new Uint8Array([1]))
+  );
+  await assert.rejects(
+    uploadOnce(request, "folder", "file", "xyz", "test.pdf", new Uint8Array([1]))
+  );
 });
 
 test("archive renderer uses the saved answer and refuses incomplete or mismatched records", async () => {
@@ -154,4 +176,36 @@ test("archive renderer uses the saved answer and refuses incomplete or mismatche
   assert.equal((await PDFDocument.load(bytes)).getPageCount(), 1);
   await assert.rejects(renderSubmission(template, form, { ...record, formVersion: 2 }));
   await assert.rejects(renderSubmission(template, form, { ...record, values: [] }));
+  const longAnswer = [{ field: "name", value: "Long name ".repeat(100) }];
+  const warned = await renderSubmission(template, form, { ...record, values: longAnswer });
+  assert.equal((await PDFDocument.load(warned)).getPageCount(), 1);
+});
+
+test("legacy required checkboxes mapped to radio groups use the saved option", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage();
+  const group = doc.getForm().createRadioGroup("choice");
+  group.addOptionToPage("First", page);
+  group.addOptionToPage("Second", page);
+  const template = await doc.save();
+  const fields: TefapForm["fields"] = [
+    {
+      key: "choice",
+      type: "checkbox",
+      label: "Choice",
+      required: true,
+      order: 1,
+      placement: { kind: "acroform", pdfFieldName: "choice" },
+      prefill: { source: "none" },
+    },
+  ];
+  const bytes = await renderSubmission(
+    template,
+    { fields, version: 1 },
+    {
+      formVersion: 1,
+      values: [{ field: "choice", value: "First" }],
+    }
+  );
+  assert.equal((await PDFDocument.load(bytes)).getPageCount(), 1);
 });

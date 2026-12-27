@@ -28,6 +28,7 @@ const mockStatuses = jest.fn<Promise<Record<string, string>>, []>();
 const mockArchive = jest.fn<Promise<void>, [TefapSubmission, boolean]>();
 const mockPreview = jest.fn();
 const mockDownload = jest.fn();
+const mockListForms = jest.fn<Promise<unknown[]>, []>();
 const mockForm = {
   id: "a",
   version: 1,
@@ -39,7 +40,13 @@ jest.mock("../../../services/tefap-submission-service", () => ({
   listAllSubmissions: () => mockList(),
 }));
 jest.mock("../../../services/tefap-form-service", () => ({
-  tefapFormService: { listForms: async () => [mockForm] },
+  tefapFormService: {
+    listForms: () => mockListForms(),
+    getTemplateBytes: async () => new Uint8Array(),
+  },
+}));
+jest.mock("../../../utils/tefapPdf", () => ({
+  inspectPdf: async () => ({ acroFields: [{ name: "choice", type: "radio", options: ["2"] }] }),
 }));
 jest.mock("../../../services/tefap-archive-service", () => ({
   getArchiveStatuses: () => mockStatuses(),
@@ -82,6 +89,7 @@ const open = (role: UserType | null, path = "/tefap/download") => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockList.mockResolvedValue([original, correction]);
+  mockListForms.mockResolvedValue([mockForm]);
   mockStatuses.mockResolvedValue({});
   mockDownload.mockReturnValue(Promise.resolve({ warnings: [], retryParts: [] }));
 });
@@ -237,6 +245,26 @@ it("does not match a client ID in the name filter", async () => {
   expect(await screen.findByText("No matching submissions.")).toBeTruthy();
 });
 
+it("recognizes a saved radio option on a legacy checkbox during admin review", async () => {
+  mockListForms.mockResolvedValueOnce([
+    {
+      ...mockForm,
+      fields: [
+        {
+          key: "size",
+          required: true,
+          type: "checkbox",
+          placement: { kind: "acroform", pdfFieldName: "choice" },
+        },
+      ],
+    },
+  ]);
+  open(UserType.Admin, "/tefap/archive");
+  fireEvent.click(await screen.findByLabelText("Select all matching submissions"));
+  fireEvent.click(screen.getByText("Review selected for archive"));
+  expect(await screen.findByText("Approve and archive 2")).toBeTruthy();
+});
+
 it("archives only approved eligible records and reports failures and skips", async () => {
   mockList.mockResolvedValueOnce([
     original,
@@ -252,7 +280,7 @@ it("archives only approved eligible records and reports failures and skips", asy
   fireEvent.click(await screen.findByLabelText("Select all matching submissions"));
   expect(screen.getByText("Drive settings")).toBeTruthy();
   fireEvent.click(screen.getByText("Review selected for archive"));
-  expect(screen.getByText(/Unavailable template: 1/)).toBeTruthy();
+  expect(await screen.findByText(/Unavailable template: 1/)).toBeTruthy();
   expect(screen.getByText(/Version mismatch: 1/)).toBeTruthy();
   expect(screen.getByText(/Possibly incomplete: 1/)).toBeTruthy();
   expect(screen.getByText(/Already archived: 1/)).toBeTruthy();
@@ -266,7 +294,7 @@ it("archives only approved eligible records and reports failures and skips", asy
 });
 
 it("shows partial export warnings and retries only the chosen ZIP", async () => {
-  const retry = jest.fn(async () => undefined);
+  const retry = jest.fn(async () => ["Retried with a PDF warning"]);
   mockDownload.mockReturnValueOnce(
     Promise.resolve({
       warnings: ["Missing template"],
@@ -278,6 +306,7 @@ it("shows partial export warnings and retries only the chosen ZIP", async () => 
   expect(await screen.findByText("Missing template")).toBeTruthy();
   fireEvent.click(screen.getByText("Retry Part 2"));
   await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText("Retried with a PDF warning")).toBeTruthy();
   expect(mockDownload).toHaveBeenCalledTimes(1);
   expect(mockArchive).not.toHaveBeenCalled();
 });

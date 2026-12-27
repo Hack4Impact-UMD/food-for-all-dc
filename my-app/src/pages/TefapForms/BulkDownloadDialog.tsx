@@ -74,11 +74,12 @@ const BulkDownloadDialog: React.FC<BulkDownloadDialogProps> = ({ open, forms, on
     };
   }, [formId, from, latestOnly, open, showError, to]);
 
-  const handleExport = async (retry?: () => Promise<void>) => {
+  const handleExport = async (retry?: () => Promise<string[]>) => {
     setRunning(true);
     try {
       if (retry) {
-        await retry();
+        const warnings = await retry();
+        setResult((current) => current && { ...current, warnings });
         showSuccess("ZIP download requested.");
         return;
       }

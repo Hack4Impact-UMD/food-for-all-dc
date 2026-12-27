@@ -5,7 +5,14 @@ import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { defineSecret } from "firebase-functions/params";
 import { CallableRequest, HttpsError, onCall } from "firebase-functions/v2/https";
-import { renderSubmission, staffRole, templatePath } from "./archive";
+import {
+  archiveRequiresAdmin,
+  hostedOrigins,
+  localOrigin,
+  renderSubmission,
+  staffRole,
+  templatePath,
+} from "./archive";
 import {
   archiveFilename,
   authorize,
@@ -27,11 +34,7 @@ const options = {
   region: "us-central1",
   serviceAccount: "ffa-functions-runtime@food-for-all-dc-ffa.iam.gserviceaccount.com",
   invoker: "public" as const,
-  cors: [
-    "https://app.foodforalldc.org",
-    "https://food-for-all-dc-ffa.web.app",
-    "http://localhost:3000",
-  ],
+  cors: [...hostedOrigins, localOrigin],
 };
 const driveOptions = {
   ...options,
@@ -177,7 +180,7 @@ function certDate(value: unknown) {
 
 export const archiveTefapSubmission = onCall(driveOptions, async (req) => {
   const reviewed = req.data?.reviewed === true;
-  const uid = await requireStaff(req, reviewed);
+  const uid = await requireStaff(req, archiveRequiresAdmin(req.rawRequest.get("origin"), reviewed));
   checkEnvironment();
   const id = req.data?.submissionId;
   if (!validId(id)) throw new HttpsError("invalid-argument", "Submission ID required.");
@@ -191,6 +194,7 @@ export const archiveTefapSubmission = onCall(driveOptions, async (req) => {
     throw new HttpsError("failed-precondition", "Missing or incomplete submission.");
   }
   const job = archives.doc(id);
+  const startedAt = Timestamp.now();
   const status = await db.runTransaction(async (tx) => {
     const previous = (await tx.get(job)).data();
     if (previous?.status === "archived") return previous;
@@ -212,16 +216,14 @@ export const archiveTefapSubmission = onCall(driveOptions, async (req) => {
         );
       }
     }
-    tx.set(
-      job,
-      { status: "pending", startedAt: Timestamp.now(), requestedBy: uid, reviewed },
-      { merge: true }
-    );
+    tx.set(job, { status: "pending", startedAt, requestedBy: uid, reviewed }, { merge: true });
     return previous;
   });
   if (status?.status === "archived") return { status: "archived" };
+  let stage = "Drive authorization";
   try {
     const request = await authorizedDrive();
+    stage = "template lookup";
     const forms = db.collection("tefapForms");
     const form = (await forms.doc(record.formId).get()).data();
     if (!form || !Array.isArray(form.fields) || !Number.isInteger(form.version)) {
@@ -230,25 +232,53 @@ export const archiveTefapSubmission = onCall(driveOptions, async (req) => {
     const path = await templatePath(record.formId, form.version, form.storagePath, async (owner) =>
       (await forms.doc(owner).get()).data()
     );
+    stage = "template download";
     const [template] = await getStorage().bucket().file(path).download();
+    stage = "PDF rendering";
     const bytes = await renderSubmission(
       template,
       { fields: form.fields, version: form.version },
       { values: record.values, formVersion: record.formVersion }
     );
     // Persist the pre-generated ID before the upload so a lost response cannot create a duplicate.
-    const fileId = status?.fileId ?? (await generateId(request));
-    if (!status?.fileId) await job.update({ fileId });
-    const name = archiveFilename(record.clientName, record.submittedAt.toDate(), record.formVersion);
+    stage = "file reservation";
+    let fileId = status?.fileId;
+    if (!fileId) {
+      const candidate = await generateId(request);
+      fileId = await db.runTransaction(async (tx) => {
+        const current = (await tx.get(job)).get("fileId");
+        if (current) return current;
+        tx.update(job, { fileId: candidate });
+        return candidate;
+      });
+    }
+    stage = "Drive upload";
+    const name = archiveFilename(
+      record.clientName,
+      record.submittedAt.toDate(),
+      record.formVersion
+    );
     await uploadOnce(request, folderId, fileId, id, name, bytes);
+    stage = "archive confirmation";
     await job.update({ status: "archived", archivedAt: Timestamp.now() });
     return { status: "archived" };
   } catch (error) {
-    await job.update({ status: "failed", failedAt: Timestamp.now() });
+    // Do not log Drive responses, form answers, or client filenames.
+    console.error("TEFAP archive failed", {
+      stage,
+      type: error instanceof Error ? error.name : "unknown",
+      code: error && typeof error === "object" && "code" in error ? error.code : undefined,
+    });
+    await db.runTransaction(async (tx) => {
+      const current = await tx.get(job);
+      if (current.get("status") === "pending" && startedAt.isEqual(current.get("startedAt"))) {
+        tx.update(job, { status: "failed", failedAt: Timestamp.now() });
+      }
+    });
     if (error instanceof HttpsError) throw error;
     throw new HttpsError(
       "unavailable",
-      "Archive failed. Check the connection and template, then retry."
+      `Archive failed during ${stage}. Check the connection and template, then retry.`
     );
   }
 });

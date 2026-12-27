@@ -136,7 +136,7 @@ describe("manifestToCsv", () => {
   it("writes a header and one row per document", () => {
     const csv = manifestToCsv([
       {
-        client: "Jane Doe",
+        client: "=SUM(1,2)",
         clientId: "c1",
         form: "FY26",
         formVersion: 1,
@@ -150,6 +150,7 @@ describe("manifestToCsv", () => {
 
     expect(csv.split("\n")).toHaveLength(2);
     expect(csv).toContain("Client,Client ID,Form");
+    expect(csv).toContain(`"'=SUM(1,2)"`);
   });
 
   it("quotes a value containing a comma", () => {
@@ -362,7 +363,14 @@ describe("completed form downloads", () => {
     expect(progress).toHaveBeenCalledWith(expect.stringContaining("ZIP 2 of 2"));
     expect(result.retryParts[1].label).toContain("part-2-of-2");
     fill.mockClear();
-    await result.retryParts[1].retry();
+    fill.mockResolvedValueOnce({
+      bytes: new Uint8Array([1]),
+      warnings: [{ fieldKey: "name", code: "text-overflow", message: "Name overflow" }],
+    });
+    await expect(result.retryParts[1].retry()).resolves.toEqual([
+      expect.stringContaining("blocked"),
+      expect.stringContaining("Name overflow"),
+    ]);
     expect(fill).toHaveBeenCalledTimes(1);
     expect(mockSave.mock.calls[2][1]).toBe(mockSave.mock.calls[1][1]);
   });

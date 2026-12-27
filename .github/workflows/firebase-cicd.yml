@@ -60,6 +60,16 @@ jobs:
           npm ci --prefix functions-tefap
           npm test --prefix functions-tefap
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Test Firestore and Storage rules
+        env:
+          FIRESTORE_EMULATOR_VERSION: "1.19.8"
+        run: npx --yes firebase-tools@15.35.0 emulators:exec --project demo-tefap-rules --only firestore,storage "npm run check:rules"
+
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
@@ -209,6 +219,11 @@ jobs:
 
       - name: Setup Google Cloud CLI
         uses: google-github-actions/setup-gcloud@v3
+
+      - name: Verify TEFAP secret metadata access before deploying
+        run: |
+          gcloud secrets describe TEFAP_DRIVE_OAUTH_CREDENTIALS --project="$FIREBASE_PROJECT_ID" --format=none
+          gcloud secrets versions describe latest --secret=TEFAP_DRIVE_OAUTH_CREDENTIALS --project="$FIREBASE_PROJECT_ID" --format=none
 
       - name: Apply Storage bucket CORS
         run: gcloud storage buckets update gs://food-for-all-dc-ffa.firebasestorage.app --cors-file=storage-cors.json --project=food-for-all-dc-ffa

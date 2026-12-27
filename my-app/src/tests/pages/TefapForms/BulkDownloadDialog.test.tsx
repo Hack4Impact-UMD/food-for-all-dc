@@ -28,7 +28,7 @@ describe("BulkDownloadDialog", () => {
   it("allows large ZIP exports, keeps warnings visible and retries an individual part", async () => {
     const records = Array.from({ length: 301 }, (_, index) => ({ id: String(index) }));
     mockList.mockResolvedValue(records);
-    const retry = jest.fn(async () => undefined);
+    const retry = jest.fn(async () => ["PDF warning"]);
     mockDownload.mockResolvedValue({
       warnings: ["Missing template"],
       retryParts: [{ label: "Ward 1", retry }],

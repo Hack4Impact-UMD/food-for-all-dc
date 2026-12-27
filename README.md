@@ -85,7 +85,8 @@ Active Admin, Manager and Client Intake users can open **Download TEFAP Forms**.
 Preview and ZIP downloads use saved submissions and their original template version,
 not current profile answers or a Drive login. A certification flag by itself is not
 a saved form. Signatures added outside the app are not captured.
-Up to 300 forms go in one ZIP; larger requests split by saved ward (or Unknown
+Downloads intentionally use ZIPs with individual PDFs instead of the old merged
+print PDF. Up to 300 forms go in one ZIP; larger requests split by saved ward (or Unknown
 ward), then into parts of at most 300. Check the manifest and warnings. Retry
 individual parts if the browser blocks multiple downloads. Protect downloaded
 copies separately from the app.
@@ -112,7 +113,9 @@ copies separately from the app.
    and `npm test --prefix functions-tefap`. The separate TypeScript Functions
    codebase compiles the same PDF renderer as the browser. Deploy rules, both
    Functions codebases and hosting together after testing. Live Drive calls
-   are disabled in the emulator.
+   are disabled in the emulator. Grant the CI deploy account Secret Manager Viewer
+   on `TEFAP_DRIVE_OAUTH_CREDENTIALS` only. CI checks secret and version metadata
+   before deployment; it does not need access to the secret contents.
 4. An Admin opens **Upload TEFAP Forms → Archive settings → Connect Google Drive**, authorizes with the owner account
    and selects the folder within ten minutes. The backend verifies offline
    access, ownership and private permissions and writes and removes a synthetic
@@ -123,6 +126,16 @@ copies separately from the app.
    version referenced by `tefapDrive/connection`.
 
 ### Recovery and historical forms
+
+Check the PDF preview before saving. Saving accepts any displayed rendering
+warnings and archives that PDF; missing required answers still block archiving.
+The certification expiry date is required. Closing the dialog after saving
+does not cancel an in-progress archive.
+
+**Localhost with production Firebase writes to the real Drive folder.** Only
+signed-in admins may upload from localhost. The local browser must have all
+three Drive settings; these are public configuration, not authentication.
+Use emulators for testing instead of saving test forms in production.
 
 Saving a completed form on a client profile automatically starts archiving after
 both the submission and certification are saved. No separate upload or approval

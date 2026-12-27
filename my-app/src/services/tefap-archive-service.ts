@@ -12,6 +12,16 @@ export async function archiveSubmission(
   submission: TefapSubmission,
   reviewed = false
 ): Promise<void> {
+  if (
+    window.location.hostname === "localhost" &&
+    (!process.env.REACT_APP_GOOGLE_DRIVE_CLIENT_ID?.trim() ||
+      !process.env.REACT_APP_GOOGLE_PICKER_API_KEY?.trim() ||
+      !process.env.REACT_APP_GOOGLE_CLOUD_PROJECT_NUMBER?.trim())
+  ) {
+    throw Object.assign(new Error("Local Drive uploads require the three Drive browser settings."), {
+      code: "functions/failed-precondition",
+    });
+  }
   await httpsCallable(functions, "archiveTefapSubmission", { timeout: 190000 })({
     submissionId: submission.id,
     reviewed,

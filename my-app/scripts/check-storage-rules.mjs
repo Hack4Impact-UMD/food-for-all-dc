@@ -134,6 +134,11 @@ try {
     tefapCertDate: new Date("2026-01-01T05:00:00Z"),
   });
   await denied(intake.edit(`client-profile2/${id}`, { tefapSubmissionId: "missing" }));
+  await manager.write(`${submission}-new`, record(manager));
+  await manager.edit(`client-profile2/${id}`, { tefapSubmissionId: `${id}-new` });
+  await denied(manager.edit(`client-profile2/${id}`, { tefapSubmissionId: id }));
+  await manager.edit(`client-profile2/${id}`, { phone: "2025550100" });
+  assert.equal((await manager.read(`client-profile2/${id}`)).get("tefapSubmissionId"), `${id}-new`);
   await denied(intake.edit(`users/${intake.uid}`, { role: "Admin" }));
   await denied(manager.edit(`users/${manager.uid}`, { role: "Admin" }));
   await denied(manager.edit(`users/${admin.uid}`, { role: "Client Intake" }));

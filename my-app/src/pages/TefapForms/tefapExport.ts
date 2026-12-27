@@ -3,7 +3,7 @@ import { tefapFormService } from "../../services/tefap-form-service";
 import type { TefapForm, TefapSubmission } from "../../types/tefap-types";
 import type { TefapFillWarning } from "../../utils/tefapPdf";
 import { ServiceError } from "../../utils/serviceError";
-import { sanitizeFilename } from "../../utils/csvExport";
+import { escapeCsvFormulaValue, sanitizeFilename } from "../../utils/csvExport";
 import { deliveryDate } from "../../utils/deliveryDate";
 
 // JSZip holds the source PDFs and assembled ZIP in memory at the same time.
@@ -90,7 +90,7 @@ const manifestRow = (
   clientId: row.submission.clientId,
   form: row.submission.formName,
   formVersion: row.submission.formVersion,
-  submittedAt: deliveryDate.toISODateString(row.submission.submittedAt),
+  submittedAt: row.submission.submittedAt.toISOString(),
   certExpiresOn: row.submission.certExpiresOn ?? "",
   submittedBy: row.submission.submittedBy.name,
   fileName,
@@ -103,7 +103,7 @@ export const manifestToCsv = (rows: TefapManifestRow[]): string => {
     ["clientId", "Client ID"],
     ["form", "Form"],
     ["formVersion", "Form version"],
-    ["submittedAt", "Submitted"],
+    ["submittedAt", "Submitted (UTC)"],
     ["certExpiresOn", "Certification expires"],
     ["submittedBy", "Submitted by"],
     ["fileName", "File"],
@@ -111,7 +111,7 @@ export const manifestToCsv = (rows: TefapManifestRow[]): string => {
   ];
 
   const escape = (value: unknown): string => {
-    const text = value === null || value === undefined ? "" : String(value);
+    const text = escapeCsvFormulaValue(String(value ?? ""));
     return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   };
 
@@ -294,7 +294,7 @@ export const planDownloadParts = (submissions: TefapSubmission[], forms: TefapFo
 
 export interface CompletedDownload {
   warnings: string[];
-  retryParts: Array<{ label: string; retry: () => Promise<void> }>;
+  retryParts: Array<{ label: string; retry: () => Promise<string[]> }>;
 }
 
 export const downloadCompletedForms = async (
@@ -305,7 +305,7 @@ export const downloadCompletedForms = async (
   const parts = planDownloadParts(submissions, forms);
   if (!parts.length) throw new Error("There are no completed forms to export.");
 
-  const warnings: string[] = [];
+  const partWarnings = new Map<string, string[]>();
   const retryParts: CompletedDownload["retryParts"] = [];
   let prepared = 0;
   for (const [index, { label, rows }] of parts.entries()) {
@@ -325,11 +325,13 @@ export const downloadCompletedForms = async (
     };
 
     try {
-      warnings.push(...(await download()));
+      partWarnings.set(label, await download());
       prepared++;
     } catch (error) {
       if (parts.length === 1) throw error;
-      warnings.push(`${label}: ${error instanceof Error ? error.message : "Download failed."}`);
+      partWarnings.set(label, [
+        `${label}: ${error instanceof Error ? error.message : "Download failed."}`,
+      ]);
     }
     // Browsers may silently suppress later saves. Rebuild on demand instead of
     // retaining every ZIP blob in memory while the dialog remains open.
@@ -337,12 +339,13 @@ export const downloadCompletedForms = async (
       retryParts.push({
         label,
         retry: async () => {
-          const issues = await download();
-          if (issues.length) throw new Error(issues.join("\n"));
+          partWarnings.set(label, await download());
+          return Array.from(partWarnings.values()).flat();
         },
       });
     }
   }
+  const warnings = Array.from(partWarnings.values()).flat();
   if (!prepared) warnings.unshift("No ZIPs could be prepared. Retry the affected parts below.");
   return { warnings, retryParts };
 };

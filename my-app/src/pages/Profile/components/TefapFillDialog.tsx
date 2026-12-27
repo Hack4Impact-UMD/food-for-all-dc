@@ -132,6 +132,8 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
   // Retain the append-only snapshot so retries resume at the first unfinished step.
   const [recorded, setRecorded] = useState<TefapSubmission | null>(null);
   const [profileSaved, setProfileSaved] = useState(false);
+  const [archiveError, setArchiveError] = useState<{ message: string; retry: boolean }>();
+  const saveAttempt = useRef(0);
 
   const actor: TefapActor = useMemo(
     () => ({
@@ -143,6 +145,9 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
   );
 
   const reset = useCallback(() => {
+    saveAttempt.current++;
+    setSaving(false);
+    setArchiveError(undefined);
     setStep(0);
     setSelectedForm(null);
     setTemplateBytes(null);
@@ -287,24 +292,41 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
 
   const finishArchive = useCallback(
     async (submission: TefapSubmission, download: boolean) => {
+      const attempt = saveAttempt.current;
+      setArchiveError(undefined);
       const zip = download ? handleDownload(submission) : undefined;
       try {
         await archiveSubmission(submission);
-      } catch {
-        // Keep the saved review open with an archive-only retry and local download.
+      } catch (error) {
+        const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+        const message = error instanceof Error ? error.message : "Check the Drive connection.";
+        if (attempt !== saveAttempt.current) {
+          showWarning(`TEFAP form saved, but archiving to Drive failed. ${message}`);
+          return;
+        }
+        setArchiveError({
+          message,
+          retry: ![
+            "functions/failed-precondition",
+            "functions/invalid-argument",
+            "functions/permission-denied",
+          ].includes(String(code)),
+        });
         await zip;
         return;
       }
       await zip;
+      if (attempt !== saveAttempt.current) return;
       reset();
       onClose();
     },
-    [handleDownload, onClose, reset]
+    [handleDownload, onClose, reset, showWarning]
   );
 
   const handleSave = useCallback(async () => {
-    if (!selectedForm) return;
+    if (!selectedForm || !certExpiresOn) return;
 
+    const attempt = ++saveAttempt.current;
     setSaving(true);
     try {
       let submission = recorded;
@@ -361,7 +383,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
       onSubmitted(certExpiresOn);
       await finishArchive(submission, true);
     } finally {
-      setSaving(false);
+      if (attempt === saveAttempt.current) setSaving(false);
     }
   }, [
     actor,
@@ -403,10 +425,10 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
   );
 
   const handleClose = useCallback(() => {
-    if (saving) return;
+    if (saving && !profileSaved) return;
     reset();
     onClose();
-  }, [onClose, reset, saving]);
+  }, [onClose, profileSaved, reset, saving]);
 
   return (
     <Dialog open={open} onClose={handleClose} maxWidth="lg" fullWidth>
@@ -561,10 +583,19 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
               </Alert>
             )}
 
-            {profileSaved && !saving && (
+            {profileSaved && saving && (
+              <Alert severity="info">
+                Form saved. Archiving to Drive will continue if you close this dialog.
+              </Alert>
+            )}
+            {archiveError && !saving && (
               <Alert severity="warning">
-                The form and certification date were saved, but archiving to Drive failed. Retry the
-                archive or close this dialog. You can still download the ZIP.
+                The form and certification date were saved, but archiving to Drive failed.{" "}
+                {archiveError.message}{" "}
+                {archiveError.retry
+                  ? "Retry the archive or close this dialog."
+                  : "Ask an admin to review this submission."}{" "}
+                You can still download the ZIP.
               </Alert>
             )}
 
@@ -586,15 +617,19 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
                 <TextField
                   size="small"
                   label="Certification valid until"
+                  required
+                  error={!certExpiresOn}
                   type="date"
                   value={certExpiresOn}
                   onChange={(event) => setCertExpiresOn(event.target.value)}
                   disabled={saving || !!recorded}
                   InputLabelProps={{ shrink: true }}
                   helperText={
-                    selectedForm.effectiveTo
-                      ? "Defaults to this form's expiry date"
-                      : "Defaults to Sept 30, the end of the fiscal year"
+                    !certExpiresOn
+                      ? "Enter a certification expiry date before saving."
+                      : selectedForm.effectiveTo
+                        ? "Defaults to this form's expiry date"
+                        : "Defaults to Sept 30, the end of the fiscal year"
                   }
                 />
                 <Stack direction="row" spacing={1} alignItems="center">
@@ -622,7 +657,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
         )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={handleClose} disabled={saving} sx={quietButtonSx}>
+        <Button onClick={handleClose} disabled={saving && !profileSaved} sx={quietButtonSx}>
           {profileSaved ? "Close" : "Cancel"}
         </Button>
         {step === 1 && (
@@ -649,19 +684,27 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
                 Back
               </Button>
             )}
-            <Button
-              variant="contained"
-              onClick={() => void handleSave()}
-              disabled={saving}
-              startIcon={
-                saving ? (
-                  <CircularProgress size={16} sx={{ color: "var(--color-white)" }} />
-                ) : undefined
-              }
-              sx={primaryButtonSx}
-            >
-              {saving ? "Saving..." : profileSaved ? "Retry archive" : recorded ? "Retry" : "Save"}
-            </Button>
+            {archiveError?.retry !== false && (
+              <Button
+                variant="contained"
+                onClick={() => void handleSave()}
+                disabled={saving || !certExpiresOn}
+                startIcon={
+                  saving ? (
+                    <CircularProgress size={16} sx={{ color: "var(--color-white)" }} />
+                  ) : undefined
+                }
+                sx={primaryButtonSx}
+              >
+                {saving
+                  ? "Saving..."
+                  : profileSaved
+                    ? "Retry archive"
+                    : recorded
+                      ? "Retry"
+                      : "Save"}
+              </Button>
+            )}
           </>
         )}
       </DialogActions>

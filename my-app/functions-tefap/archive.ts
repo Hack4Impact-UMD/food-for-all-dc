@@ -1,7 +1,18 @@
 import { HttpsError } from "firebase-functions/v2/https";
 import type { TefapForm, TefapSubmission } from "../src/types/tefap-types";
-import { validateRequired } from "../src/utils/tefapFields";
-import { fillPdf } from "../src/utils/tefapPdf";
+import { reconcileFieldsWithInspection, validateRequired } from "../src/utils/tefapFields";
+import { fillPdf, inspectPdf } from "../src/utils/tefapPdf";
+
+export const localOrigin = "http://localhost:3000";
+export const hostedOrigins = ["https://app.foodforalldc.org", "https://food-for-all-dc-ffa.web.app"];
+
+export function archiveRequiresAdmin(origin: string | undefined, reviewed: boolean) {
+  if (origin === localOrigin) return true;
+  if (!origin || !hostedOrigins.includes(origin)) {
+    throw new HttpsError("permission-denied", "Archive from the FFA application.");
+  }
+  return reviewed;
+}
 
 export function staffRole(
   user: Record<string, unknown> | undefined,
@@ -60,14 +71,15 @@ export async function renderSubmission(
             field.key === answer.field &&
             (answer.value === true || (typeof answer.value === "string" && answer.value.trim()))
         )
-    ) ||
-    validateRequired(form.fields, record.values).length
+    )
   ) {
     throw new HttpsError("failed-precondition", "Review the template version and saved answers.");
   }
-  const result = await fillPdf(template, form.fields, record.values);
-  if (result.warnings.length) {
-    throw new HttpsError("failed-precondition", "Review PDF rendering warnings before archiving.");
+  const fields = reconcileFieldsWithInspection(form.fields, await inspectPdf(template));
+  if (validateRequired(fields, record.values).length) {
+    throw new HttpsError("failed-precondition", "Review the required answers before archiving.");
   }
+  // Staff already reviewed the preview. Rendering warnings are not missing answers.
+  const result = await fillPdf(template, fields, record.values);
   return result.bytes;
 }

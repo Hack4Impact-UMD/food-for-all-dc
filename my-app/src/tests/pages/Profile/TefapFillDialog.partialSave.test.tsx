@@ -290,6 +290,40 @@ describe("TefapFillDialog partial save", () => {
     });
   });
 
+  it("can close after saving without closing a reopened dialog when the archive finishes", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    mockArchive.mockReturnValueOnce(pending);
+    renderDialog();
+    await reachReviewStep("4");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    finish();
+    await pending;
+    await screen.findByText("TEFAP 2026");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires an expiry before saving and explains permanent archive failures", async () => {
+    mockArchive.mockRejectedValueOnce(
+      Object.assign(new Error("Admin review required."), {
+        code: "functions/failed-precondition",
+      })
+    );
+    renderDialog();
+    await reachReviewStep("4");
+    const expiry = screen.getByLabelText(/Certification valid until/);
+    fireEvent.change(expiry, { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+    fireEvent.change(expiry, { target: { value: "2027-09-30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/Admin review required/);
+    expect(screen.queryByRole("button", { name: "Retry archive" })).toBeNull();
+  });
+
   it("keeps the ZIP available after Drive failure and retries only the archive", async () => {
     mockArchive.mockRejectedValueOnce(new Error("offline"));
     renderDialog();

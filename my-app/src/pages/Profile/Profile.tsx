@@ -1327,7 +1327,8 @@ const Profile = () => {
       );
       // Remove ALL config-driven dynamic field keys from top-level profile before saving
       const cleanedProfile = { ...clientProfile };
-      for (const key of configFieldIds) {
+      // Only the certification write owns this marker; the open profile may be stale.
+      for (const key of [...configFieldIds, "tefapSubmissionId"]) {
         if (key in cleanedProfile) {
           delete (cleanedProfile as Record<string, unknown>)[key];
         }
