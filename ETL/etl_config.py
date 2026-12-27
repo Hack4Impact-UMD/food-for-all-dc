@@ -7,7 +7,8 @@ from firebase_admin import credentials, firestore
 
 
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", "my-app", ".env"))
-PROJECT_ID = os.getenv("ETL_FIREBASE_PROJECT_ID", "food-for-all-dc-ffa")
+PRODUCTION_PROJECT_ID = "food-for-all-dc-ffa"
+PROJECT_ID = os.getenv("ETL_FIREBASE_PROJECT_ID", PRODUCTION_PROJECT_ID)
 SERVICE_ACCOUNT_PATH: Optional[str] = (
     os.getenv("ETL_FIREBASE_SERVICE_ACCOUNT_PATH", "").strip() or None
 )

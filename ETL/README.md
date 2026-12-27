@@ -75,7 +75,10 @@ File naming options:
 
 - Place the key outside committed source and set:
   - `$env:ETL_FIREBASE_SERVICE_ACCOUNT_PATH = "C:\path\to\service-account.json"`
-- Override the target only when intentionally testing another project:
+- The full ETL verifies both the configured project and the Firestore client
+  before importing. It requires `food-for-all-dc-ffa` and does not prompt for
+  promotion. Standalone promotion and production-only client deletion still
+  require confirmation. To set the full ETL target explicitly:
   - `$env:ETL_FIREBASE_PROJECT_ID = "food-for-all-dc-ffa"`
 
 Security requirements:
@@ -301,7 +304,7 @@ Remove-Item Env:\MIGRATION_LIMIT_RECORDS -ErrorAction SilentlyContinue
 
 **What it does:** Runs all 4 steps automatically:
 1. ETL into temp collections
-2. Prune referrals with no contact info
+2. Fill missing referral contacts without deleting referrals or client links
 3. Clean up referral name/organization fields
 4. Promote to production and delete temp
 
@@ -395,12 +398,13 @@ fails rather than guessing if either expected marker is missing.
 | Derived from adults/children/seniors | `total`, `seniors`, `headOfHousehold` |
 | `Frequency` | `deliveryFreq`, `recurrence` |
 | `Delivery Instructions` | `deliveryDetails.deliveryInstructions` |
-| `Diet type`, `Dietary Restrictions`, `Dietary Preferences` | `deliveryDetails.dietaryRestrictions.*` |
+| `Diet type`, `Dietary Restrictions` | Dietary flags plus the full restriction wording in `deliveryDetails.dietaryRestrictions.otherText` (Other). Review allergies manually; no allergen classifications are inferred. |
+| `Dietary Preferences` | `deliveryDetails.dietaryRestrictions.dietaryPreferences` (Preferred Food) |
 | `MainVulnerability`, `Client's Main Vulnerability (Classification)`, `Eligibility_database`, `Eligibility`, `Unnamed: 29`, `further_information` | `lifeChallenges`, `physicalAilments`, `physicalDisability`, `mentalHealthConditions` |
 | `Notes` (plus ETL-added notes) | `notes` |
 | `Language` | `language` |
 | `StartDate_database` or `StartDate_referral` or `Start Date` | `startDate` (Timestamp) |
-| `EndDate` or `End Date` (defaulted/validated by ETL) | `endDate` (Timestamp) |
+| `EndDate` or `End Date` (defaulted/validated by ETL) | `endDate` (Timestamp). For active rows with an explicit expired date, the ETL logs a review warning by ID and retains the date. Correct approved extensions in the source before reimporting. |
 | `TEFAP FY27` / `TEFAP_FY27` | `tefapCertDate` (Timestamp for 2027-09-30 when true, `null` when false), legacy `tefapCert`, and `tags` (`TEFAPOnFile`) |
 | `Active` and date-window logic | `activeStatus` |
 
@@ -643,8 +647,7 @@ workers), the typical order is:
   python ETL/firebase_migration_v2.py
   ```
 
-2. Prune sandbox referrals with no contact info and reset linked sandbox
-  clients:
+2. Fill missing sandbox referral contact fields:
 
   ```sh
   python ETL/prune_temp_referrals_no_contact.py
@@ -693,33 +696,20 @@ python ETL/analyze_temp_referrals.py
 python ETL/cleanup_temp_referrals_name_from_org.py
 ```
 
-### 3. Prune Temp Referrals with No Contact Info
+### 3. Fill Missing Referral Contact Fields
 
-To remove temp referrals that have **no** phone and **no** email, and to
-reset affected **sandbox** client records to a neutral "None"
-organization, run:
+The historical command name is retained for compatibility:
 
 ```sh
 python ETL/prune_temp_referrals_no_contact.py
 ```
 
-This script is currently wired to operate only on the sandbox
-collections `temp-referral` (case workers) and `temp-profile2`
-(clients); it does **not** touch `referral` or `client-profile2`.
-
-This script will:
-
-- Find all docs in `temp-referral` where both `email` and `phone` are
-  empty.
-- For each client in `temp-profile2` whose `referralEntity.id` points to
-  one of those temp referrals, set:
-  - `referralEntity.id = ""`
-  - `referralEntity.name = ""`
-  - `referralEntity.organization = "None"`
-- Delete the matching temp referral docs from `temp-referral`.
-
-At this point, `temp-referral` should contain only referral/case workers
-that have at least one contact method.
+This step only updates `temp-referral`. It fills missing phone and email
+fields independently with `NO PHONE` and `NO EMAIL`, preserving real contacts
+and client links. Full and add-only imports also apply these labels when
+creating referrals, after matching. Online sources share `Internet Search`.
+Clients with no referral source still use `None`. These labels are not
+contact addresses or matching keys and are not copied into client phone fields.
 
 ### 4. Promote Cleaned Temp Referrals Back into referral
 

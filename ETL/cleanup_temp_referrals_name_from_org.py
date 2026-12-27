@@ -223,6 +223,8 @@ def _run() -> None:
         data = snap.to_dict() or {}
         name = str(data.get("name") or "").strip()
         org = str(data.get("organization") or "").strip()
+        if org == "Internet Search":
+            continue
 
         before_name = name
         before_org = org
