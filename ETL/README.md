@@ -76,9 +76,11 @@ File naming options:
 - Place the key outside committed source and set:
   - `$env:ETL_FIREBASE_SERVICE_ACCOUNT_PATH = "C:\path\to\service-account.json"`
 - The full ETL verifies both the configured project and the Firestore client
-  before importing. It requires `food-for-all-dc-ffa` and does not prompt for
-  promotion. Standalone promotion and production-only client deletion still
-  require confirmation. To set the full ETL target explicitly:
+  before importing. Full and standalone promotion show counts of new, overwritten
+  and deleted clients and referrals before requiring `PROMOTE TO <project ID>`
+  (`PROMOTE TO food-for-all-dc-ffa` for the full run). Enter, `no` or `cancel`
+  at this prompt stops promotion. Removing production-only clients requires
+  separate approval. To set the full ETL target explicitly:
   - `$env:ETL_FIREBASE_PROJECT_ID = "food-for-all-dc-ffa"`
 
 Security requirements:
@@ -231,7 +233,8 @@ The command validates all requested rows and client IDs before writing, lists
 the selected clients, and requires the exact confirmation phrase `ADD ONLY`.
 Client documents use create-only Firestore writes, so a concurrent insert also
 fails instead of overwriting production data. New referral and client documents
-are committed atomically in the same batch.
+are committed atomically in the same batch. Matching referrals may gain missing
+phone numbers or emails, but real contact details are never overwritten.
 
 ---
 
@@ -290,7 +293,7 @@ Remove-Item Env:\MIGRATION_LIMIT_RECORDS -ErrorAction SilentlyContinue
 ```
 
 **Result:**
-- ⚠️  **DESTRUCTIVE:** Deletes ALL existing docs in `client-profile2` and `referral`
+- ⚠️  **DESTRUCTIVE:** Overwrites matching clients and referrals and deletes documents absent from staging after copying succeeds.
 - ✅ Copies `temp-profile2` → `client-profile2` (preserves document IDs)
 - ✅ Copies `temp-referral` → `referral` (preserves document IDs)
 - ✅ Deletes `temp-profile2` and `temp-referral` collections
@@ -398,7 +401,7 @@ fails rather than guessing if either expected marker is missing.
 | Derived from adults/children/seniors | `total`, `seniors`, `headOfHousehold` |
 | `Frequency` | `deliveryFreq`, `recurrence` |
 | `Delivery Instructions` | `deliveryDetails.deliveryInstructions` |
-| `Diet type`, `Dietary Restrictions` | Dietary flags plus the full restriction wording in `deliveryDetails.dietaryRestrictions.otherText` (Other). Review allergies manually; no allergen classifications are inferred. |
+| `Diet type`, `Dietary Restrictions` | Dietary flags plus full restriction wording and unmatched diet types (except `Other`) in `deliveryDetails.dietaryRestrictions.otherText`. Review allergies manually; no allergen classifications are inferred. |
 | `Dietary Preferences` | `deliveryDetails.dietaryRestrictions.dietaryPreferences` (Preferred Food) |
 | `MainVulnerability`, `Client's Main Vulnerability (Classification)`, `Eligibility_database`, `Eligibility`, `Unnamed: 29`, `further_information` | `lifeChallenges`, `physicalAilments`, `physicalDisability`, `mentalHealthConditions` |
 | `Notes` (plus ETL-added notes) | `notes` |
@@ -426,6 +429,8 @@ Storing these as Timestamps is what lets the Ad-Hoc Query Tool offer range opera
 `createdAt` and `updatedAt` are instants, not calendar dates - they keep their real
 time-of-day and are not passed through this normalization.
 
+Dietary restrictions and preferences ignore whole-cell placeholders (`No`, `None`, `No restrictions`, `NKA`, `NA`, `N/A`, `-`) regardless of case. Wording such as `No shellfish` is retained.
+
 ### Client Referral Form v.3_20_24 (Responses).xlsx (sheet: `Form Responses 1`) -> `referral`
 
 | Excel Column(s) | Firestore Field |
@@ -436,7 +441,7 @@ time-of-day and are not passed through this normalization.
 | `Email Address` (fallback: `Email`) | `email` |
 | `Phone contact` (fallback: `Phone`) | `phone` |
 
-ETL inserts/updates referral documents in `referral` and writes linked values into `client-profile2.referralEntity` (`id`, `name`, `organization`).
+ETL inserts/updates referral documents in `referral` and writes linked values into `client-profile2.referralEntity` (`id`, `name`, `organization`). Staging cleanup also updates linked clients when renaming a referral. Contactless placeholders such as `Unknown`, `Self`, `TBD` and `-` use the neutral `None` source.
 
 ## Geocoding and Google Maps API Key
 

@@ -129,7 +129,7 @@ class DeleteRouteDataTests(TestCase):
       pipeline.main()
 
     prompt.assert_not_called()
-    promote.assert_called_once_with(skip_target_confirmation=True)
+    promote.assert_called_once_with()
     delete_route_data.assert_not_called()
 
 
@@ -193,6 +193,18 @@ class ProductionOnlyClientTests(TestCase):
     with patch("builtins.input", return_value="PROMOTE TO wrong-project"):
       with self.assertRaisesRegex(RuntimeError, "Promotion cancelled"):
         promotion._confirm_target()
+
+  def test_matching_clients_still_require_approval_before_writes(self):
+    database = Mock()
+    database.collection.return_value.stream.return_value = [SimpleNamespace(id="same")]
+    with (
+      patch.object(promotion, "_init_firestore", return_value=database),
+      patch.object(promotion, "_copy_collection") as copy,
+      patch("builtins.input", return_value=""),
+      self.assertRaisesRegex(RuntimeError, "Promotion cancelled"),
+    ):
+      promotion._run()
+    copy.assert_not_called()
 
   def test_requires_confirmation_before_removing_app_created_clients(self) -> None:
     database = Mock()

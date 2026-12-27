@@ -11,10 +11,10 @@ Pipeline steps (in order):
    name/organization cleanup heuristics to the sandbox "temp-referral"
    collection.
 4. Run promote_temp_clients_and_referrals.main() to:
-   - Delete all existing documents from "client-profile2" and
-     "referral".
+   - Preview replacements and deletions and require typed confirmation.
    - Copy all docs from "temp-profile2" -> "client-profile2" and
      from "temp-referral" -> "referral" using the same IDs.
+   - Delete production clients and referrals absent from staging.
    - Remove non-ETL tags from client tag metadata, retaining only
      "Saturday Delivery" and "TEFAPOnFile".
    - Delete all docs from the sandbox collections.
@@ -174,7 +174,7 @@ def main() -> None:
   rprint("[green]✅ Completed[/green] cleanup_temp_referrals_name_from_org.\n")
 
   rprint("[cyan]Step 4/4[/cyan] 🔁 Promoting sandbox clients/referrals into production collections...")
-  promote_temp_clients_and_referrals.main(skip_target_confirmation=True)
+  promote_temp_clients_and_referrals.main()
 
   if delete_routes:
     rprint(

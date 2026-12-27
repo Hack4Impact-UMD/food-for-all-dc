@@ -7,6 +7,7 @@ from io import StringIO
 from dotenv import load_dotenv
 import etl_config
 import prune_temp_referrals_no_contact as referral_contacts
+import cleanup_temp_referrals_name_from_org as cleanup
 import requests
 
 import pandas as pd
@@ -278,6 +279,35 @@ class ClientDetailsTests(TestCase):
                 diet = self.migration.parse_dietary_restrictions("Other", value)
                 self.assertEqual(diet["otherText"], expected)
                 self.assertEqual(diet["other"], bool(expected))
+
+    def test_diet_placeholders_and_unmatched_diet_types(self):
+        for value in (" No ", "none", "NO RESTRICTIONS", "nka", "-", "N/A", "NA"):
+            row = {"Dietary Restrictions": value, "Dietary Preferences": value, "Diet type": "Other"}
+            diet = self.migration.transform_record(row, [])["deliveryDetails"]["dietaryRestrictions"]
+            self.assertFalse(diet["other"])
+            self.assertNotIn("dietaryPreferences", diet)
+        diet = self.migration.parse_dietary_restrictions("Vegan, Peanut allergy, Other, None", "No shellfish")
+        self.assertTrue(diet["vegan"])
+        self.assertEqual(diet["otherText"], "No shellfish, Peanut allergy")
+        self.assertTrue(self.migration.parse_dietary_restrictions("Peanut allergy", "")["other"])
+
+    def test_internet_keywords_are_whole_words(self):
+        row = {"Name_case_manager": "Maria Webb", "Agency_name": "Research Institute", "EmailAddress": "worker@example.org"}
+        self.assertEqual(self.migration.parse_referral_entity(row)["email"], row["EmailAddress"])
+        source = self.migration.parse_referral_entity({"REFERRAL ENTITY": "Research Institute"})
+        self.assertEqual(source["organization"], "Research Institute")
+
+    def test_cleanup_preserves_agency_and_syncs_linked_clients_on_rename(self):
+        db, agency, person, client = MagicMock(), MagicMock(), MagicMock(), MagicMock()
+        agency.to_dict.return_value = {"organization": "Martha's Table"}
+        person.to_dict.return_value = {"organization": "Miss Tyler"}
+        db.collection.return_value.stream.return_value = [agency, person]
+        db.collection.return_value.where.return_value.stream.return_value = [client]
+        with patch.object(cleanup, "_init_firestore", return_value=db):
+            cleanup._run()
+        agency.reference.update.assert_not_called()
+        person.reference.update.assert_called_once_with({"name": "Miss Tyler", "organization": ""})
+        client.reference.update.assert_called_once_with({"referralEntity.name": "Miss Tyler", "referralEntity.organization": ""})
 
     def test_online_source_survives_empty_form_and_replaces_test_fields(self):
         row = {
@@ -761,6 +791,7 @@ class CreateOnlyReferralTests(TestCase):
         migration.db = MagicMock()
         migration.collection_name = "client-profile2"
         migration.referral_collection_name = "referral"
+        migration.db.collection.return_value.document.return_value.get.return_value.exists = False
         migration.create_only = True
         migration.stats = MigrationStats()
         migration.processed_names = set()
@@ -770,6 +801,62 @@ class CreateOnlyReferralTests(TestCase):
         migration._advance_progress = MagicMock()
         migration.transform_record = MagicMock(side_effect=transformed_records)
         return migration
+
+    def test_placeholder_sources_do_not_create_case_workers(self):
+        sources = ["Self", "UNKNOWN", "TBD", "-"]
+        migration = self._build_migration([{"referralEntity": {"organization": s}} for s in sources])
+        self.assertEqual(migration.import_batch([{"ID": s, "Active": True} for s in sources]), (4, 0))
+        writes = migration.db.batch.return_value.create.call_args_list
+        self.assertEqual([w.args[1]["referralEntity"]["organization"] for w in writes], ["None"] * 4)
+
+    def test_existing_renamed_internet_document_is_not_recreated(self):
+        migration = self._build_migration([{"referralEntity": {"organization": "Internet Search"}}])
+        ref = migration.db.collection.return_value.document.return_value
+        ref.get.return_value.exists = True
+        ref.id = "internet-search"
+        self.assertEqual(migration.import_batch([{"ID": "A", "Active": True}]), (1, 0))
+        create = migration.db.batch.return_value.create
+        create.assert_called_once()
+        self.assertEqual(create.call_args.args[1]["referralEntity"]["id"], "internet-search")
+
+    def test_contact_details_merge_in_both_orders_and_import_modes(self):
+        for create_only in (True, False):
+            for contact_first in (True, False):
+                with self.subTest(create_only=create_only, contact_first=contact_first):
+                    records = [{"referralEntity": {"name": "Case Worker", "organization": "Agency"}} for _ in range(2)]
+                    records[0 if contact_first else 1].update(_referralContactEmail="worker@example.org", _referralContactPhone="2025550123")
+                    migration = self._build_migration(records)
+                    migration.create_only = create_only
+                    self.assertEqual(migration.import_batch([{"ID": i, "Active": True} for i in ("A", "B")]), (2, 0))
+                    batch = migration.db.batch.return_value
+                    if create_only:
+                        self.assertEqual(batch.create.call_count, 3)
+                    else:
+                        migration.db.collection.return_value.document.return_value.set.assert_called_once()
+                    if contact_first:
+                        batch.update.assert_not_called()
+                    else:
+                        self.assertEqual(batch.update.call_args.args[1], {"email": "worker@example.org", "phone": "(202) 555-0123"})
+
+    def test_existing_referral_only_gains_missing_contacts(self):
+        migration = self._build_migration([{
+            "referralEntity": {"name": "Case Worker", "organization": "Agency"},
+            "_referralContactEmail": "worker@example.org",
+            "_referralContactPhone": "2025550123",
+        }])
+        match = MagicMock()
+        match.to_dict.return_value = {
+            "name": "Case Worker", "organization": "Agency",
+            "email": "NO EMAIL", "phone": "(202) 555-0100",
+        }
+        query = migration.db.collection.return_value.where.return_value
+        query.limit.return_value.stream.return_value = []
+        query.where.return_value.limit.return_value.stream.return_value = [match]
+        self.assertEqual(migration.import_batch([{"ID": "A", "Active": True}]), (1, 0))
+        migration.db.write_option.assert_called_once_with(last_update_time=match.update_time)
+        migration.db.batch.return_value.update.assert_called_once_with(
+            match.reference, {"email": "worker@example.org"}, option=migration.db.write_option.return_value
+        )
 
     def test_absent_referral_is_not_created_in_production(self) -> None:
         migration = self._build_migration(
