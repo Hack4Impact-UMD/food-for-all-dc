@@ -97,6 +97,7 @@ import { exportDeliveries, exportDoordashDeliveries, ExportFeedback } from "./Ro
 import Button from "@mui/material/Button";
 
 import DietaryRestrictionsLegend from "../../components/DietaryRestrictionsLegend";
+import { deliveryRestrictionLabels } from "../../utils/exportFormatters";
 import { deliveryDate } from "../../utils/deliveryDate";
 import { normalizeClientDatesForRead } from "../../utils/clientDate";
 import { deliveryEventEmitter } from "../../utils/deliveryEventEmitter";
@@ -2639,28 +2640,8 @@ const DeliverySpreadsheet: React.FC = () => {
             customColumn.propertyKey === "deliveryDetails.dietaryRestrictions" ||
             customColumn.propertyKey === "dietaryRestrictions"
           ) {
-            const getDietString = (row: DeliveryRowData) => {
-              const dr = row.deliveryDetails?.dietaryRestrictions;
-              if (!dr || typeof dr !== "object") return "None";
-              const keys = [
-                "halal",
-                "kidneyFriendly",
-                "lowSodium",
-                "lowSugar",
-                "microwaveOnly",
-                "softFood",
-                "vegan",
-                "vegetarian",
-                "heartFriendly",
-              ];
-              const items = keys.filter((k) => dr[k]).map((k) => k);
-              if (Array.isArray(dr.foodAllergens) && dr.foodAllergens.length > 0)
-                items.push(...dr.foodAllergens);
-              if (Array.isArray(dr.other) && dr.other.length > 0) items.push(...dr.other);
-              if (dr.otherText && dr.otherText.trim() !== "") items.push(dr.otherText.trim());
-              if (items.length === 0) return "None";
-              return items.join(", ");
-            };
+            const getDietString = (row: DeliveryRowData) =>
+              deliveryRestrictionLabels(row.deliveryDetails?.dietaryRestrictions).join(", ") || "None";
             const dietA = getDietString(a);
             const dietB = getDietString(b);
             const isNoneA = dietA === "None";
@@ -3961,32 +3942,12 @@ const DeliverySpreadsheet: React.FC = () => {
                         {col.propertyKey !== "none"
                           ? col.propertyKey === "address"
                             ? `${formatAddressWithQuadrantAndUnit(row.address, row.quadrant, row.address2)}${row.zipCode ? " " + row.zipCode : ""}`.trim()
-                            : col.propertyKey === "deliveryDetails.dietaryRestrictions"
+                            : col.propertyKey === "deliveryDetails.dietaryRestrictions" ||
+                                col.propertyKey === "dietaryRestrictions"
                               ? (() => {
-                                  const dr = row.deliveryDetails?.dietaryRestrictions;
-                                  if (!dr)
-                                    return (
-                                      <span
-                                        style={{
-                                          color: "var(--color-text-medium)",
-                                          fontStyle: "italic",
-                                        }}
-                                      >
-                                        None
-                                      </span>
-                                    );
-                                  const restrictions: string[] = [];
-                                  if (dr.vegetarian) restrictions.push("Vegetarian");
-                                  if (dr.vegan) restrictions.push("Vegan");
-                                  if (dr.glutenFree) restrictions.push("Gluten Free");
-                                  if (dr.nutFree) restrictions.push("Nut Free");
-                                  if (dr.dairyFree) restrictions.push("Dairy Free");
-                                  if (dr.halal) restrictions.push("Halal");
-                                  if (dr.kosher) restrictions.push("Kosher");
-                                  if (dr.other) {
-                                    const otherStr = String(dr.other).trim();
-                                    if (otherStr) restrictions.push(`Other: ${otherStr}`);
-                                  }
+                                  const restrictions = deliveryRestrictionLabels(
+                                    row.deliveryDetails?.dietaryRestrictions
+                                  );
 
                                   return restrictions.length > 0 ? (
                                     <Box
@@ -4003,6 +3964,11 @@ const DeliverySpreadsheet: React.FC = () => {
                                           label={restriction}
                                           size="small"
                                           sx={{
+                                            height: "auto",
+                                            "& .MuiChip-label": {
+                                              whiteSpace: "normal",
+                                              overflowWrap: "anywhere",
+                                            },
                                             backgroundColor: "var(--color-warning)",
                                             color: "var(--color-white)",
                                             fontSize: "0.7rem",

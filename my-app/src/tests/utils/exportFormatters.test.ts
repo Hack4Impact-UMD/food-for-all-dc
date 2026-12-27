@@ -1,5 +1,22 @@
 import { describe, expect, it } from "@jest/globals";
-import { formatDietaryRestrictionsForExport } from "../../utils/exportFormatters";
+import { deliveryRestrictionLabels, formatDietaryRestrictionsForExport } from "../../utils/exportFormatters";
+
+describe("deliveryRestrictionLabels", () => {
+  it("displays allergens and complete restriction wording rather than the Other boolean", () => {
+    expect(deliveryRestrictionLabels({
+      lowSodium: true,
+      foodAllergens: ["Shellfish"],
+      other: true,
+      otherText: "Low sodium and peanut allergy",
+      dietaryPreferences: "Pears",
+    })).toEqual(["Low Sodium", "Allergy: Shellfish", "Other: Low sodium and peanut allergy"]);
+  });
+
+  it("preserves older Other entries and handles an unspecified restriction", () => {
+    expect(deliveryRestrictionLabels({ other: ["No dairy"] })).toEqual(["Other: No dairy"]);
+    expect(deliveryRestrictionLabels({ other: true })).toEqual(["Other"]);
+  });
+});
 
 describe("formatDietaryRestrictionsForExport", () => {
   // App coverage:

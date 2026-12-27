@@ -31,6 +31,7 @@ from firebase_migration_v2 import (
     _valid_coordinates,
     client_record_will_import,
     default_end_date_for_workbook,
+    delete_temp_collections,
     duplicate_client_ids,
     geocode_address_google,
     is_saturday_delivery_row,
@@ -41,6 +42,12 @@ from etl_config import PROJECT_ID
 
 
 class WorkbookSectionTests(TestCase):
+    def test_staging_cleanup_failure_stops_the_import(self):
+        with patch("firebase_migration_v2.firestore.client") as client:
+            client.return_value.collection.return_value.stream.side_effect = [[], RuntimeError("clear failed")]
+            with self.assertRaisesRegex(RuntimeError, "clear failed"):
+                delete_temp_collections()
+
     def test_default_etl_target_matches_deployed_project(self) -> None:
         with patch.dict(os.environ), patch("dotenv.load_dotenv"):
             os.environ.pop("ETL_FIREBASE_PROJECT_ID", None)
@@ -291,7 +298,18 @@ class ClientDetailsTests(TestCase):
         self.assertEqual(diet["otherText"], "No shellfish, Peanut allergy")
         self.assertTrue(self.migration.parse_dietary_restrictions("Peanut allergy", "")["other"])
 
+    def test_diet_type_qualifiers_are_preserved_but_standard_diets_are_not_other(self):
+        phrase = "Low sodium and peanut allergy"
+        diet = self.migration.parse_dietary_restrictions(phrase, "")
+        self.assertTrue(diet["lowSodium"])
+        self.assertEqual(diet["otherText"], phrase)
+        for value in ("Regular", "No special diet", "Low sodium", "Heart healthy"):
+            self.assertFalse(self.migration.parse_dietary_restrictions(value, "")["other"])
+
     def test_internet_keywords_are_whole_words(self):
+        for value in ("Googled it", "Found on websites"):
+            row = {"REFERRAL ENTITY": value}
+            self.assertEqual(self.migration.parse_referral_entity(row)["organization"], "Internet Search")
         row = {"Name_case_manager": "Maria Webb", "Agency_name": "Research Institute", "EmailAddress": "worker@example.org"}
         self.assertEqual(self.migration.parse_referral_entity(row)["email"], row["EmailAddress"])
         source = self.migration.parse_referral_entity({"REFERRAL ENTITY": "Research Institute"})
@@ -850,13 +868,76 @@ class CreateOnlyReferralTests(TestCase):
             "email": "NO EMAIL", "phone": "(202) 555-0100",
         }
         query = migration.db.collection.return_value.where.return_value
-        query.limit.return_value.stream.return_value = []
-        query.where.return_value.limit.return_value.stream.return_value = [match]
+        query.stream.return_value = []
+        query.where.return_value.stream.return_value = [match]
         self.assertEqual(migration.import_batch([{"ID": "A", "Active": True}]), (1, 0))
         migration.db.write_option.assert_called_once_with(last_update_time=match.update_time)
         migration.db.batch.return_value.update.assert_called_once_with(
             match.reference, {"email": "worker@example.org"}, option=migration.db.write_option.return_value
         )
+
+    def test_shared_inbox_does_not_link_different_workers_or_poison_later_rows(self):
+        migration = self._build_migration([])
+        collection = migration.db.collection.return_value
+        jane, bob = MagicMock(), MagicMock()
+        jane.reference.id, bob.reference.id = "jane", "bob"
+        jane.to_dict.return_value = {"name": "Jane Doe", "organization": "Unity", "email": "info@example.org", "phone": "NO PHONE"}
+        bob.to_dict.return_value = {"name": "Bob Ray", "organization": "Unity", "email": "info@example.org", "phone": "NO PHONE"}
+        collection.where.return_value.stream.return_value = [jane]
+        collection.where.return_value.where.return_value.stream.return_value = [bob]
+        cache, updates = {}, {}
+        for email in ("info@example.org", ""):
+            row = {"name": "Bob Ray", "organization": "Unity", "email": email, "phone": "2025550123"}
+            self.assertEqual(migration._resolve_referral(row, cache, MagicMock(), updates), "bob")
+        self.assertNotIn(jane.reference, updates)
+        self.assertEqual(updates[bob.reference][1], {"phone": "2025550123"})
+
+    def test_pending_shared_inbox_creates_separate_workers_and_reuses_swapped_identity(self):
+        for create_only in (True, False):
+            with self.subTest(create_only=create_only):
+                migration = self._build_migration([])
+                migration.create_only = create_only
+                jane, bob = MagicMock(), MagicMock()
+                jane.id, bob.id = "jane", "bob"
+                migration.db.collection.return_value.document.side_effect = [jane, bob]
+                cache, updates, batch = {}, {}, MagicMock()
+                def resolve(name, org, email="", phone=""):
+                    row = {"name": name, "organization": org, "email": email, "phone": phone}
+                    return migration._resolve_referral(row, cache, batch, updates)
+
+                self.assertEqual(resolve("Jane Doe", "Unity", "info@example.org"), "jane")
+                self.assertEqual(resolve("Bob Ray", "Unity", "info@example.org"), "bob")
+                self.assertEqual(resolve("Unity", "Bob Ray", phone="2025550123"), "bob")
+                self.assertEqual(resolve("Bob Ray", "Unity"), "bob")
+                self.assertNotIn(jane, updates)
+                self.assertEqual(updates[bob][1], {"phone": "2025550123"})
+
+    def test_conflicting_emails_stay_separate_in_cache_and_firestore(self):
+        migration = self._build_migration([])
+        collection = migration.db.collection.return_value
+        existing = MagicMock()
+        existing.reference.id = "first"
+        existing.to_dict.return_value = {"name": "Worker", "organization": "Unity", "email": "one@example.org", "phone": "NO PHONE"}
+        collection.where.return_value.where.return_value.stream.return_value = [existing]
+        collection.document.return_value.id = "second"
+        cache, updates, batch = {}, {}, MagicMock()
+        for email, phone, expected in (("one", "", "first"), ("two", "2025550123", "second"), ("one", "", "first")):
+            row = {"name": "Worker", "organization": "Unity", "email": f"{email}@example.org", "phone": phone}
+            self.assertEqual(migration._resolve_referral(row, cache, batch, updates), expected)
+        batch.create.assert_called_once()
+        self.assertEqual(batch.create.call_args.args[1]["email"], "two@example.org")
+        self.assertFalse(updates)
+
+    def test_unnamed_agency_cannot_gain_personal_contacts(self):
+        migration = self._build_migration([])
+        agency = MagicMock()
+        agency.to_dict.return_value = {"name": "", "organization": "Unity", "email": "NO EMAIL", "phone": "NO PHONE"}
+        migration.db.collection.return_value.where.return_value.where.return_value.stream.return_value = [agency]
+        updates, batch = {}, MagicMock()
+        row = {"name": "", "organization": "Unity", "email": "worker@example.org", "phone": "2025550123"}
+        migration._resolve_referral(row, {}, batch, updates)
+        self.assertFalse(updates)
+        batch.create.assert_called_once()
 
     def test_absent_referral_is_not_created_in_production(self) -> None:
         migration = self._build_migration(

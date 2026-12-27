@@ -968,7 +968,7 @@ class FirestoreMigration:
 				}
 		# ...existing code...
 		# Normalize internet-based sources
-		internet_source = re.compile(r"\b(?:facebook|website|web|google|internet|online|www|search)\b", re.I)
+		internet_source = re.compile(r"\b(?:facebook|websites?|web|googled?|internet|online|www|search)\b", re.I)
 		# Check explicit fields first (clean NaN/missing values)
 		case_manager_name = _clean(row.get("Name_case_manager", ""))
 		agency_name = _clean(row.get("Agency_name", ""))
@@ -1172,36 +1172,55 @@ class FirestoreMigration:
 					live.update(layout)
 				except Exception:
 					pass
-	def _find_referral(self, collection, referral):
-		def first(**fields):
+	def _find_referral(self, collection, referral, cache):
+		name, org = referral["name"], referral["organization"]
+		lookups = []
+		if referral["email"]:
+			lookups.append({"email": referral["email"]})
+		lookups.append({"name": name, "organization": org})
+		if name and org:
+			lookups.append({"name": org, "organization": name})
+		for fields in lookups:
 			query = collection
 			for field, value in fields.items():
 				query = query.where(filter=FieldFilter(field, "==", value))
-			return next(iter(query.limit(1).stream()), None)
-
-		name, org = referral["name"], referral["organization"]
-		if referral["email"]:
-			match = first(email=referral["email"])
-			if match:
-				return match
-		match = first(name=name, organization=org)
-		if not match and name and org:
-			match = first(name=org, organization=name)
-		if not match and name and not org:
-			match = first(organization=name)
-		return match
+			for match in query.stream():
+				# Include pending contact changes when a second query finds this document.
+				yield cache.get(match.reference) or (match.reference, match.to_dict(), match.update_time)
 
 	def _resolve_referral(self, referral, cache, batch, updates):
-		key = (referral["name"].strip().casefold(), referral["organization"].strip().casefold())
-		email = referral["email"].casefold()
-		entry = cache.get(email) or cache.get(key)
-		if not entry:
-			collection = self.db.collection(self.referral_collection_name)
-			match = self._find_referral(collection, referral)
-			if match:
-				entry = cache.get(match.reference) or (match.reference, match.to_dict(), match.update_time)
-				cache[match.reference] = entry
-			else:
+		def identity(data):
+			return (_clean_name(data.get("name")).casefold(), _clean_name(data.get("organization")).casefold())
+
+		def contact(data, field):
+			value = _clean_name(data.get(field)).casefold()
+			return "" if value == f"no {field}" else value
+
+		key = identity(referral)
+		keys = [key]
+		if all(key):
+			keys.append(key[::-1])
+		email = contact(referral, "email")
+
+		def compatible(entry):
+			_, data, _ = entry
+			if identity(data) not in keys:
+				return False
+			stored_email = contact(data, "email")
+			if email and stored_email and email != stored_email:
+				return False
+			# An agency alone cannot identify a person. Never enrich an unnamed record.
+			return bool(key[0]) or all(
+				not contact(referral, field) or contact(referral, field) == contact(data, field)
+				for field in ("email", "phone")
+			)
+
+		collection = self.db.collection(self.referral_collection_name)
+		candidates = (entry for k in keys for entry in cache.get(k, []))
+		entry = next(filter(compatible, candidates), None)
+		if entry is None:
+			entry = next(filter(compatible, self._find_referral(collection, referral, cache)), None)
+			if entry is None:
 				ref = collection.document()
 				data = {**referral, **missing_contact_fields(referral)}
 				if self.create_only:
@@ -1209,19 +1228,16 @@ class FirestoreMigration:
 				else:
 					ref.set(data)
 				entry = (ref, data, None)
+			else:
+				cache[entry[0]] = entry
+			cache.setdefault(identity(entry[1]), []).append(entry)
 
 		ref, data, version = entry
-		cache[key] = entry
-		cache[(_clean_name(data.get("name")).casefold(), _clean_name(data.get("organization")).casefold())] = entry
 		for field in ("email", "phone"):
-			current = _clean_name(data.get(field)).casefold()
-			if referral[field] and current in {"", f"no {field}"}:
+			if key[0] and contact(referral, field) and not contact(data, field):
 				# Commit after any pending create, guarding existing records against concurrent edits.
 				changes = updates.setdefault(ref, (version, {}))[1]
 				changes[field] = data[field] = referral[field]
-		stored_email = _clean_name(data.get("email")).casefold()
-		if stored_email and stored_email != "no email":
-			cache[stored_email] = entry
 		return ref.id
 
 	def import_batch(self, records: List[Dict[str, Any]], batch_num: int = None, total_batches: int = None) -> tuple:
@@ -1882,6 +1898,11 @@ class FirestoreMigration:
 		}
 
 		other = [text] if text else []
+		standard_types = {
+			"other", "regular", "no special diet", "low sugar", "sugar", "kidney", "kidney friendly",
+			"vegan", "vegetarian", "halal", "microwave", "microwave only", "soft", "soft food", "soft food only",
+			"sodium", "low sodium", "no cooking", "no cooking equipment", "heart", "heart healthy", "heart friendly",
+		}
 		diet_types = [_diet_text(value) for value in _clean_name(diet_type_str).split(",")]
 		for index, value in enumerate(diet_types + text.split(",")):
 			part = value.casefold()
@@ -1905,7 +1926,7 @@ class FirestoreMigration:
 				restrictions["noCookingEquipment"] = True
 			elif 'heart' in part:
 				restrictions["heartFriendly"] = True
-			elif index < len(diet_types) and part and part != "other" and part != text.casefold():
+			if index < len(diet_types) and part and part not in standard_types and part != text.casefold():
 				other.append(value)
 		restrictions["otherText"] = ", ".join(other)
 		restrictions["other"] = bool(other)
@@ -2338,6 +2359,7 @@ def delete_temp_collections():
 		
 	except Exception as e:
 		print(f"❌ Error deleting temp collections: {e}")
+		raise
 
 def main():
 	COLLECTION_NAME = CLIENT_COLLECTION_NAME

@@ -233,8 +233,9 @@ The command validates all requested rows and client IDs before writing, lists
 the selected clients, and requires the exact confirmation phrase `ADD ONLY`.
 Client documents use create-only Firestore writes, so a concurrent insert also
 fails instead of overwriting production data. New referral and client documents
-are committed atomically in the same batch. Matching referrals may gain missing
-phone numbers or emails, but real contact details are never overwritten.
+are committed atomically in the same batch. Only matching named workers with
+the same organization and no conflicting email may gain missing contact details.
+A shared inbox or an agency alone does not establish a worker's identity.
 
 ---
 
@@ -430,6 +431,7 @@ Storing these as Timestamps is what lets the Ad-Hoc Query Tool offer range opera
 time-of-day and are not passed through this normalization.
 
 Dietary restrictions and preferences ignore whole-cell placeholders (`No`, `None`, `No restrictions`, `NKA`, `NA`, `N/A`, `-`) regardless of case. Wording such as `No shellfish` is retained.
+`Diet type` ignores `Regular` and `No special diet` and preserves qualified phrases such as `Low sodium and peanut allergy` alongside recognized flags.
 
 ### Client Referral Form v.3_20_24 (Responses).xlsx (sheet: `Form Responses 1`) -> `referral`
 
