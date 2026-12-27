@@ -147,6 +147,8 @@ Rules are the one thing the jest suite cannot cover, and they fail silently in t
 worst direction. With Java 21 and the Firebase CLI installed, run from `my-app`:
 
 ```bash
+npm ci --prefix functions-tefap
+npm run build --prefix functions-tefap
 firebase emulators:exec --project demo-tefap-rules --only firestore,storage "npm run check:rules"
 ```
 

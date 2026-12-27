@@ -5,6 +5,7 @@ import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { defineSecret } from "firebase-functions/params";
 import { CallableRequest, HttpsError, onCall } from "firebase-functions/v2/https";
+import { saveSubmission } from "./submission";
 import {
   archiveRequiresAdmin,
   hostedOrigins,
@@ -64,7 +65,11 @@ async function requireStaff(req: CallableRequest, adminOnly = false) {
 export const tefapArchiveStatuses = onCall(options, async (req) => {
   await requireStaff(req);
   const snapshots = await archives.select("status").get();
-  return Object.fromEntries(snapshots.docs.map((doc) => [doc.id, doc.get("status")]));
+  return Object.fromEntries(
+    snapshots.docs
+      .filter((doc) => doc.get("status") !== "unarchived")
+      .map((doc) => [doc.id, doc.get("status")])
+  );
 });
 
 export const tefapDriveStatus = onCall(options, async (req) => {
@@ -178,13 +183,23 @@ function certDate(value: unknown) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York" }).format(value.toDate());
 }
 
+export const saveTefapSubmission = onCall(options, async (req) => {
+  const uid = await requireStaff(req);
+  if (!validId(req.data?.clientId) || !validId(req.data?.formId)) {
+    throw new HttpsError("invalid-argument", "Client and form required.");
+  }
+  return saveSubmission(db, uid, req.data);
+});
+
 export const archiveTefapSubmission = onCall(driveOptions, async (req) => {
   const reviewed = req.data?.reviewed === true;
   const uid = await requireStaff(req, archiveRequiresAdmin(req.rawRequest.get("origin"), reviewed));
   checkEnvironment();
   const id = req.data?.submissionId;
   if (!validId(id)) throw new HttpsError("invalid-argument", "Submission ID required.");
-  const record = (await db.collection("tefapSubmissions").doc(id).get()).data();
+  const submission = db.collection("tefapSubmissions").doc(id);
+  const snapshot = await submission.get();
+  const record = snapshot.data();
   if (
     !record ||
     !validId(record.formId) ||
@@ -196,12 +211,19 @@ export const archiveTefapSubmission = onCall(driveOptions, async (req) => {
   const job = archives.doc(id);
   const startedAt = Timestamp.now();
   const status = await db.runTransaction(async (tx) => {
+    const current = await tx.get(submission);
+    if (
+      !current.updateTime?.isEqual(snapshot.updateTime!) ||
+      req.data.revision !== record.revision
+    ) {
+      throw new HttpsError("aborted", "A newer submission was saved. Refresh the form.");
+    }
     const previous = (await tx.get(job)).data();
     if (previous?.status === "archived") return previous;
     if (previous?.status === "pending" && Date.now() - previous.startedAt.toMillis() < 190000) {
       throw new HttpsError("aborted", "Archiving is already in progress. Check again shortly.");
     }
-    if (!reviewed && !previous) {
+    if (!reviewed && (!previous || previous.status === "unarchived")) {
       const profile = await tx.get(db.collection("client-profile2").doc(record.clientId));
       if (
         record.submittedBy?.uid !== uid ||
@@ -258,7 +280,7 @@ export const archiveTefapSubmission = onCall(driveOptions, async (req) => {
       record.submittedAt.toDate(),
       record.formVersion
     );
-    await uploadOnce(request, folderId, fileId, id, name, bytes);
+    await uploadOnce(request, folderId, fileId, id, name, bytes, record.revision);
     stage = "archive confirmation";
     await job.update({ status: "archived", archivedAt: Timestamp.now() });
     return { status: "archived" };

@@ -96,6 +96,44 @@ test("a lost create response and a retry use one reserved file ID", async () => 
   assert.equal(uploads, 1);
 });
 
+test("re-saving replaces the private PDF and retries revision cleanup without another upload", async () => {
+  let patched = false;
+  let attempts = 0;
+  const request = async (path: string, options?: RequestInit) => {
+    if (options?.method === "PATCH") {
+      assert.match(path, /^upload\/drive\/v3\/files\/reserved\?/);
+      assert.match(String(options.body), /"revision":"new"/);
+      assert.equal(patched, false);
+      patched = true;
+    } else if (options?.method === "DELETE") {
+      assert.equal(path, "drive/v3/files/reserved/revisions/old");
+      return new Response(null, { status: ++attempts === 1 ? 503 : 204 });
+    } else if (path.includes("/revisions?")) {
+      return Response.json({ revisions: [{ id: "old" }, { id: "current" }] });
+    } else {
+      assert.match(path, /^drive\/v3\/files\/reserved\?/);
+    }
+    return Response.json({
+      appProperties: { submissionId: "s", revision: patched ? "new" : undefined },
+      headRevisionId: patched ? "current" : "old",
+      parents: ["folder"],
+      trashed: false,
+      shared: false,
+      ownedByMe: true,
+      mimeType: "application/pdf",
+    });
+  };
+  const save = () =>
+    uploadOnce(request, "folder", "reserved", "s", "form.pdf", new Uint8Array([2]), "new");
+  await assert.rejects(
+    uploadOnce(request, "folder", "reserved", "other", "form.pdf", new Uint8Array([2]), "new")
+  );
+  assert.equal(patched, false);
+  await assert.rejects(save());
+  await save();
+  assert.equal(attempts, 2);
+});
+
 test("reject a shared, trashed, non-owned or read-only folder", () => {
   const folder = {
     name: "TEFAP Forms",

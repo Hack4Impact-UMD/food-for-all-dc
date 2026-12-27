@@ -21,14 +21,8 @@ service cloud.firestore {
     }
 
     match /tefapSubmissions/{id} {
+      // The staff-only callable serializes saves and invalidates the previous archive.
       allow read: if isStaff();
-      allow create: if isStaff()
-        && request.resource.data.submittedBy.uid == request.auth.uid
-        && request.resource.data.submittedAt == request.time
-        && request.resource.data.clientId is string && request.resource.data.clientId != ''
-        && request.resource.data.formId is string && request.resource.data.formId != ''
-        && request.resource.data.formVersion is int
-        && request.resource.data.values is list;
     }
 
     match /tefapForms/{id} {

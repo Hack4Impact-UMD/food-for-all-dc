@@ -96,9 +96,18 @@ export async function generateId(request: Request): Promise<string> {
   return id;
 }
 
-export function archiveFilename(clientName: string | undefined, submittedAt: Date, version: number) {
-  const name = clientName?.replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim();
-  const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York" }).format(submittedAt);
+export function archiveFilename(
+  clientName: string | undefined,
+  submittedAt: Date,
+  version: number
+) {
+  const name = clientName
+    ?.replace(/[\\/:*?"<>|]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York" }).format(
+    submittedAt
+  );
   return `${name || "Unknown client"} - TEFAP - ${date} - v${version}.pdf`;
 }
 
@@ -108,45 +117,71 @@ export async function uploadOnce(
   id: string,
   submissionId: string,
   name: string,
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  revision?: string
 ) {
-  const fields = "parents,appProperties,trashed,shared,ownedByMe,mimeType";
+  const fields = "parents,appProperties,trashed,shared,ownedByMe,mimeType,headRevisionId";
   const path = `drive/v3/files/${id}?fields=${fields}`;
-  let response = await request(path);
-  if (response.status === 404) {
+  const readFile = async (response: Response) => {
+    if (!response.ok) throw driveError();
+    const file = await response.json();
+    if (
+      !file.ownedByMe ||
+      file.shared !== false ||
+      file.trashed !== false ||
+      file.mimeType !== "application/pdf" ||
+      file.appProperties?.submissionId !== submissionId ||
+      file.parents?.length !== 1 ||
+      file.parents[0] !== folder
+    )
+      throw driveError();
+    return file;
+  };
+  const existing = await request(path);
+  let file = existing.status === 404 ? undefined : await readFile(existing);
+  if (!file || (revision && file.appProperties.revision !== revision)) {
     const boundary = randomUUID();
     const metadata = {
-      id,
+      ...(file ? {} : { id, parents: [folder] }),
       name,
       mimeType: "application/pdf",
-      parents: [folder],
-      appProperties: { submissionId },
+      appProperties: { submissionId, revision },
     };
-    response = await request(`upload/drive/v3/files?uploadType=multipart&fields=${fields}`, {
-      method: "POST",
-      headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
-      body: Buffer.concat([
-        Buffer.from(
-          `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/pdf\r\n\r\n`
-        ),
-        bytes,
-        Buffer.from(`\r\n--${boundary}--\r\n`),
-      ]),
-    });
-    if (response.status === 409) response = await request(path);
+    const response = await request(
+      `upload/drive/v3/files${file ? `/${id}` : ""}?uploadType=multipart&fields=${fields}`,
+      {
+        method: file ? "PATCH" : "POST",
+        headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
+        body: Buffer.concat([
+          Buffer.from(
+            `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/pdf\r\n\r\n`
+          ),
+          bytes,
+          Buffer.from(`\r\n--${boundary}--\r\n`),
+        ]),
+      }
+    );
+    file = await readFile(response.status === 409 ? await request(path) : response);
   }
-  if (!response.ok) throw driveError();
-  const file = await response.json();
-  if (
-    !file.ownedByMe ||
-    file.shared !== false ||
-    file.trashed !== false ||
-    file.mimeType !== "application/pdf" ||
-    file.appProperties?.submissionId !== submissionId ||
-    file.parents?.length !== 1 ||
-    file.parents[0] !== folder
-  )
-    throw driveError();
+  if (!revision) return;
+  if (file.appProperties.revision !== revision || !file.headRevisionId) throw driveError();
+  // Repeat cleanup on retries even when the PATCH succeeded but its response was lost.
+  const revisions = `drive/v3/files/${id}/revisions`;
+  let token = "";
+  const obsolete: string[] = [];
+  do {
+    const response = await request(`${revisions}?fields=nextPageToken,revisions(id)${token}`);
+    if (!response.ok) throw driveError();
+    const page = await response.json();
+    for (const entry of page.revisions) {
+      if (entry.id !== file.headRevisionId) obsolete.push(entry.id);
+    }
+    token = page.nextPageToken ? `&pageToken=${encodeURIComponent(page.nextPageToken)}` : "";
+  } while (token);
+  for (const old of obsolete) {
+    const removed = await request(`${revisions}/${encodeURIComponent(old)}`, { method: "DELETE" });
+    if (!removed.ok && removed.status !== 404) throw driveError();
+  }
 }
 
 export async function testFolder(request: Request) {
@@ -154,7 +189,14 @@ export async function testFolder(request: Request) {
   const doc = await PDFDocument.create();
   doc.addPage().drawText("Food For All DC - TEFAP archive connection test");
   const id = await generateId(request);
-  await uploadOnce(request, folderId, id, "connection-test", "TEFAP-connection-test.pdf", await doc.save());
+  await uploadOnce(
+    request,
+    folderId,
+    id,
+    "connection-test",
+    "TEFAP-connection-test.pdf",
+    await doc.save()
+  );
   const result = await request(`drive/v3/files/${id}`, { method: "DELETE" });
   if (!result.ok) throw driveError();
 }

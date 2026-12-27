@@ -85,6 +85,15 @@ Active Admin, Manager and Client Intake users can open **Download TEFAP Forms**.
 Preview and ZIP downloads use saved submissions and their original template version,
 not current profile answers or a Drive login. A certification flag by itself is not
 a saved form. Signatures added outside the app are not captured.
+
+Saving again replaces the client's answers for the same template PDF and fiscal
+year, including across field-map versions. The template expiry determines the
+year; undated templates use the Eastern federal fiscal year at submission.
+Archiving updates the existing private Drive file and removes older PDF revisions.
+If archiving fails, the previous Drive copy may remain until a successful retry.
+Deploy the `saveTefapSubmission` and archive functions together with the rules
+and frontend. Direct browser writes to submissions are disabled.
+
 Downloads intentionally use ZIPs with individual PDFs instead of the old merged
 print PDF. Up to 300 forms go in one ZIP; larger requests split by saved ward (or Unknown
 ward), then into parts of at most 300. ZIPs contain only PDFs. Check on-screen warnings. Retry

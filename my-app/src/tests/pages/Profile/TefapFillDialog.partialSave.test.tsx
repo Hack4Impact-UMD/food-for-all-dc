@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { TefapForm, TefapSubmission } from "../../../types/tefap-types";
 
-// Saving a TEFAP form is two writes: an append-only submission, then the
+// Saving a TEFAP form is two writes: the current submission, then the
 // client's certification date. When the second fails, the dialog keeps the
 // submission id so a retry does not record the certification twice. These tests
 // cover the consequence of holding that id: the answers behind it can no longer

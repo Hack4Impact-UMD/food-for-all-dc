@@ -129,7 +129,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
   const [issues, setIssues] = useState<string[]>([]);
   const objectUrlRef = useRef("");
 
-  // Retain the append-only snapshot so retries resume at the first unfinished step.
+  // Retain the saved snapshot so retries resume at the first unfinished step.
   const [recorded, setRecorded] = useState<TefapSubmission | null>(null);
   const [profileSaved, setProfileSaved] = useState(false);
   const [archiveError, setArchiveError] = useState<{ message: string; retry: boolean }>();
@@ -230,9 +230,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
 
   const setValue = useCallback(
     (key: string, value: string | boolean) => {
-      // The stored submission is append-only, so once it exists these values are
-      // what it holds. Refusing the edit here keeps that true no matter which
-      // control calls in.
+      // Retries must use the answers already saved.
       if (recorded) return;
       setValues((current) => {
         const next = new Map(current);
@@ -575,6 +573,12 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
 
         {step === 2 && selectedForm && !loading && (
           <Stack spacing={2}>
+            {!recorded && (
+              <Alert severity="info">
+                Saving replaces the previous answers and Drive PDF for this client, template and
+                fiscal year. Earlier versions cannot be restored.
+              </Alert>
+            )}
             {issues.length > 0 && (
               <Alert severity="warning">
                 {issues.map((issue) => (

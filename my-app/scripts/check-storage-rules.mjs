@@ -3,6 +3,7 @@
 // Synthetic users, local emulators only; no Auth emulator or prior seed required.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import { deleteApp, initializeApp } from "firebase/app";
 import {
   collection,
@@ -12,7 +13,6 @@ import {
   getDocFromServer,
   getDocsFromServer,
   getFirestore,
-  serverTimestamp,
   setDoc,
   setLogLevel,
   updateDoc,
@@ -28,6 +28,12 @@ import {
 
 const projectId = process.env.GCLOUD_PROJECT ?? "demo-tefap-rules";
 const host = "127.0.0.1";
+assert.ok(["127.0.0.1:8080", "localhost:8080"].includes(process.env.FIRESTORE_EMULATOR_HOST));
+const backend = createRequire(new URL("../functions-tefap/package.json", import.meta.url));
+const adminApp = backend("firebase-admin/app").initializeApp({ projectId });
+const { getFirestore: adminFirestore, Timestamp } = backend("firebase-admin/firestore");
+const server = adminFirestore(adminApp);
+const { saveSubmission } = backend("./dist/functions-tefap/submission");
 const id = randomUUID();
 const apps = [];
 const form = `tefapForms/${id}`;
@@ -82,12 +88,12 @@ const denied = (promise) => assert.rejects(promise, { code: "permission-denied" 
 const storageDenied = (promise) => assert.rejects(promise, { code: "storage/unauthorized" });
 const record = (actor) => ({
   submittedBy: { uid: actor.uid },
-  submittedAt: serverTimestamp(),
+  clientName: "Synthetic",
   formId: id,
   formVersion: 1,
   clientId: id,
   certExpiresOn: "2026-01-01",
-  values: [],
+  values: [{ field: "size", value: "1" }],
 });
 
 try {
@@ -96,7 +102,12 @@ try {
   const intake = await client("intake", { role: "Client Intake" });
   const compact = await client("compact", { role: "ClientIntake" });
   await admin.upload(template);
-  await admin.write(form, { version: 1 });
+  await admin.write(form, {
+    version: 1,
+    name: "Test",
+    storagePath: template,
+    effectiveTo: "2026-09-30",
+  });
   await admin.edit(form, { status: "active" });
   await storageDenied(admin.upload(template));
   await storageDenied(admin.deleteFile(template));
@@ -106,12 +117,12 @@ try {
   await admin.upload(orphan);
   await admin.deleteFile(orphan);
 
-  await intake.write(submission, record(intake));
+  await server.doc(submission).set({ ...record(intake), submittedAt: Timestamp.now() });
   for (const actor of [admin, manager, intake, compact]) {
     await actor.download();
     await actor.read(form);
     await actor.list("tefapSubmissions");
-    await actor.write(`${submission}-${actor.uid}`, { ...record(actor), supersedesId: id });
+    await denied(actor.write(`${submission}-${actor.uid}`, record(actor)));
     await denied(actor.edit(submission, { values: ["changed"] }));
     await denied(actor.remove(submission));
     if (actor !== admin) {
@@ -134,11 +145,51 @@ try {
     tefapCertDate: new Date("2026-01-01T05:00:00Z"),
   });
   await denied(intake.edit(`client-profile2/${id}`, { tefapSubmissionId: "missing" }));
-  await manager.write(`${submission}-new`, record(manager));
-  await manager.edit(`client-profile2/${id}`, { tefapSubmissionId: `${id}-new` });
+  const next = { ...record(manager), formId: `${id}-new`, certExpiresOn: "2027-09-30" };
+  await admin.write(`${form}-new`, {
+    ...(await admin.read(form)).data(),
+    version: 2,
+    effectiveTo: next.certExpiresOn,
+  });
+  const saved = await saveSubmission(server, manager.uid, { ...next, formVersion: 2 });
+  assert.notEqual(saved.id, id);
+  await manager.edit(`client-profile2/${id}`, { tefapSubmissionId: saved.id });
   await denied(manager.edit(`client-profile2/${id}`, { tefapSubmissionId: id }));
   await manager.edit(`client-profile2/${id}`, { phone: "2025550100" });
-  assert.equal((await manager.read(`client-profile2/${id}`)).get("tefapSubmissionId"), `${id}-new`);
+  assert.equal((await manager.read(`client-profile2/${id}`)).get("tefapSubmissionId"), saved.id);
+  const job = server.doc(`tefapArchives/${id}`);
+  await job.set({ status: "archived", fileId: "reserved" });
+  await admin.write(`${form}-remap`, { ...(await admin.read(form)).data(), version: 2 });
+  const corrected = {
+    ...record(manager),
+    formId: `${id}-remap`,
+    formVersion: 2,
+    values: [{ field: "size", value: "4" }],
+  };
+  const updated = await saveSubmission(server, manager.uid, corrected);
+  assert.equal(updated.id, id);
+  assert.deepEqual((await manager.read(submission)).get("values"), corrected.values);
+  assert.deepEqual((await job.get()).data(), { status: "unarchived", fileId: "reserved" });
+  const repeated = await saveSubmission(server, manager.uid, corrected);
+  assert.equal(repeated.id, id);
+  assert.notEqual(repeated.revision, updated.revision);
+  assert.equal(
+    (await server.collection("tefapSubmissions").where("clientId", "==", id).get()).size,
+    2
+  );
+  await job.update({ status: "pending", startedAt: Timestamp.now() });
+  await assert.rejects(saveSubmission(server, manager.uid, corrected), /still archiving/);
+  await admin.edit(`${form}-new`, { effectiveTo: "2028-09-30" });
+  const renewal = await saveSubmission(server, manager.uid, {
+    ...next,
+    formVersion: 2,
+    certExpiresOn: "2028-09-30",
+  });
+  assert.notEqual(renewal.id, saved.id);
+  assert.equal(
+    (await server.collection("tefapSubmissions").doc(saved.id).get()).get("templateYear"),
+    2027
+  );
   await denied(intake.edit(`users/${intake.uid}`, { role: "Admin" }));
   await denied(manager.edit(`users/${manager.uid}`, { role: "Admin" }));
   await denied(manager.edit(`users/${admin.uid}`, { role: "Client Intake" }));
@@ -167,5 +218,6 @@ try {
   }
   console.log("Firestore and Storage rules checks passed.");
 } finally {
+  await backend("firebase-admin/app").deleteApp(adminApp);
   await Promise.all(apps.map((app) => deleteApp(app)));
 }

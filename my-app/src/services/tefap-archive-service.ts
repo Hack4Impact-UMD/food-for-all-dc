@@ -24,6 +24,7 @@ export async function archiveSubmission(
   }
   await httpsCallable(functions, "archiveTefapSubmission", { timeout: 190000 })({
     submissionId: submission.id,
+    ...(submission.revision ? { revision: submission.revision } : {}),
     reviewed,
   });
 }

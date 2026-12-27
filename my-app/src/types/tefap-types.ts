@@ -126,9 +126,10 @@ export interface TefapFieldValue {
   value: string | boolean;
 }
 
-/** An append-only record of one client completing one template. */
+/** The current saved answers for one client's annual template. */
 export interface TefapSubmission {
   id: string;
+  revision?: string;
   clientId: string;
   /** Denormalized so the admin list and ZIP filenames avoid an N+1 read. */
   clientName: string;
