@@ -75,7 +75,12 @@ File naming options:
 
 - Place the key outside committed source and set:
   - `$env:ETL_FIREBASE_SERVICE_ACCOUNT_PATH = "C:\path\to\service-account.json"`
-- Override the target only when intentionally testing another project:
+- The full ETL verifies both the configured project and the Firestore client
+  before importing. Full and standalone promotion show counts of new, overwritten
+  and deleted clients and referrals before requiring `PROMOTE TO <project ID>`
+  (`PROMOTE TO food-for-all-dc-ffa` for the full run). Enter, `no` or `cancel`
+  at this prompt stops promotion. Removing production-only clients requires
+  separate approval. To set the full ETL target explicitly:
   - `$env:ETL_FIREBASE_PROJECT_ID = "food-for-all-dc-ffa"`
 
 Security requirements:
@@ -228,7 +233,9 @@ The command validates all requested rows and client IDs before writing, lists
 the selected clients, and requires the exact confirmation phrase `ADD ONLY`.
 Client documents use create-only Firestore writes, so a concurrent insert also
 fails instead of overwriting production data. New referral and client documents
-are committed atomically in the same batch.
+are committed atomically in the same batch. Only matching named workers with
+the same organization and no conflicting email may gain missing contact details.
+A shared inbox or an agency alone does not establish a worker's identity.
 
 ---
 
@@ -287,7 +294,7 @@ Remove-Item Env:\MIGRATION_LIMIT_RECORDS -ErrorAction SilentlyContinue
 ```
 
 **Result:**
-- ⚠️  **DESTRUCTIVE:** Deletes ALL existing docs in `client-profile2` and `referral`
+- ⚠️  **DESTRUCTIVE:** Overwrites matching clients and referrals and deletes documents absent from staging after copying succeeds.
 - ✅ Copies `temp-profile2` → `client-profile2` (preserves document IDs)
 - ✅ Copies `temp-referral` → `referral` (preserves document IDs)
 - ✅ Deletes `temp-profile2` and `temp-referral` collections
@@ -301,7 +308,7 @@ Remove-Item Env:\MIGRATION_LIMIT_RECORDS -ErrorAction SilentlyContinue
 
 **What it does:** Runs all 4 steps automatically:
 1. ETL into temp collections
-2. Prune referrals with no contact info
+2. Fill missing referral contacts without deleting referrals or client links
 3. Clean up referral name/organization fields
 4. Promote to production and delete temp
 
@@ -395,12 +402,13 @@ fails rather than guessing if either expected marker is missing.
 | Derived from adults/children/seniors | `total`, `seniors`, `headOfHousehold` |
 | `Frequency` | `deliveryFreq`, `recurrence` |
 | `Delivery Instructions` | `deliveryDetails.deliveryInstructions` |
-| `Diet type`, `Dietary Restrictions`, `Dietary Preferences` | `deliveryDetails.dietaryRestrictions.*` |
+| `Diet type`, `Dietary Restrictions` | Dietary flags plus full restriction wording and unmatched diet types (except `Other`) in `deliveryDetails.dietaryRestrictions.otherText`. Review allergies manually; no allergen classifications are inferred. |
+| `Dietary Preferences` | `deliveryDetails.dietaryRestrictions.dietaryPreferences` (Preferred Food) |
 | `MainVulnerability`, `Client's Main Vulnerability (Classification)`, `Eligibility_database`, `Eligibility`, `Unnamed: 29`, `further_information` | `lifeChallenges`, `physicalAilments`, `physicalDisability`, `mentalHealthConditions` |
 | `Notes` (plus ETL-added notes) | `notes` |
 | `Language` | `language` |
 | `StartDate_database` or `StartDate_referral` or `Start Date` | `startDate` (Timestamp) |
-| `EndDate` or `End Date` (defaulted/validated by ETL) | `endDate` (Timestamp) |
+| `EndDate` or `End Date` (defaulted/validated by ETL) | `endDate` (Timestamp). For active rows with an explicit expired date, the ETL logs a review warning by ID and retains the date. Correct approved extensions in the source before reimporting. |
 | `TEFAP FY27` / `TEFAP_FY27` | `tefapCertDate` (Timestamp for 2027-09-30 when true, `null` when false), legacy `tefapCert`, and `tags` (`TEFAPOnFile`) |
 | `Active` and date-window logic | `activeStatus` |
 
@@ -422,6 +430,9 @@ Storing these as Timestamps is what lets the Ad-Hoc Query Tool offer range opera
 `createdAt` and `updatedAt` are instants, not calendar dates - they keep their real
 time-of-day and are not passed through this normalization.
 
+Dietary restrictions and preferences ignore whole-cell placeholders (`No`, `None`, `No restrictions`, `NKA`, `NA`, `N/A`, `-`) regardless of case. Wording such as `No shellfish` is retained.
+`Diet type` ignores `Regular` and `No special diet` and preserves qualified phrases such as `Low sodium and peanut allergy` alongside recognized flags.
+
 ### Client Referral Form v.3_20_24 (Responses).xlsx (sheet: `Form Responses 1`) -> `referral`
 
 | Excel Column(s) | Firestore Field |
@@ -432,7 +443,7 @@ time-of-day and are not passed through this normalization.
 | `Email Address` (fallback: `Email`) | `email` |
 | `Phone contact` (fallback: `Phone`) | `phone` |
 
-ETL inserts/updates referral documents in `referral` and writes linked values into `client-profile2.referralEntity` (`id`, `name`, `organization`).
+ETL inserts/updates referral documents in `referral` and writes linked values into `client-profile2.referralEntity` (`id`, `name`, `organization`). Staging cleanup also updates linked clients when renaming a referral. Contactless placeholders such as `Unknown`, `Self`, `TBD` and `-` use the neutral `None` source.
 
 ## Geocoding and Google Maps API Key
 
@@ -643,8 +654,7 @@ workers), the typical order is:
   python ETL/firebase_migration_v2.py
   ```
 
-2. Prune sandbox referrals with no contact info and reset linked sandbox
-  clients:
+2. Fill missing sandbox referral contact fields:
 
   ```sh
   python ETL/prune_temp_referrals_no_contact.py
@@ -693,33 +703,20 @@ python ETL/analyze_temp_referrals.py
 python ETL/cleanup_temp_referrals_name_from_org.py
 ```
 
-### 3. Prune Temp Referrals with No Contact Info
+### 3. Fill Missing Referral Contact Fields
 
-To remove temp referrals that have **no** phone and **no** email, and to
-reset affected **sandbox** client records to a neutral "None"
-organization, run:
+The historical command name is retained for compatibility:
 
 ```sh
 python ETL/prune_temp_referrals_no_contact.py
 ```
 
-This script is currently wired to operate only on the sandbox
-collections `temp-referral` (case workers) and `temp-profile2`
-(clients); it does **not** touch `referral` or `client-profile2`.
-
-This script will:
-
-- Find all docs in `temp-referral` where both `email` and `phone` are
-  empty.
-- For each client in `temp-profile2` whose `referralEntity.id` points to
-  one of those temp referrals, set:
-  - `referralEntity.id = ""`
-  - `referralEntity.name = ""`
-  - `referralEntity.organization = "None"`
-- Delete the matching temp referral docs from `temp-referral`.
-
-At this point, `temp-referral` should contain only referral/case workers
-that have at least one contact method.
+This step only updates `temp-referral`. It fills missing phone and email
+fields independently with `NO PHONE` and `NO EMAIL`, preserving real contacts
+and client links. Full and add-only imports also apply these labels when
+creating referrals, after matching. Online sources share `Internet Search`.
+Clients with no referral source still use `None`. These labels are not
+contact addresses or matching keys and are not copied into client phone fields.
 
 ### 4. Promote Cleaned Temp Referrals Back into referral
 

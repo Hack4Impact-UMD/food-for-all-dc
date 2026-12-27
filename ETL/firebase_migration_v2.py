@@ -26,6 +26,7 @@ from address_utils import (
 	street_prefix,
 )
 from etl_config import PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
+from prune_temp_referrals_no_contact import missing_contact_fields
 from client_dates import EASTERN, normalize_client_dates, to_calendar_date
 
 # Install these dependencies:
@@ -558,12 +559,17 @@ def _coordinate_lookup_key(address: Any, city: Any, state: Any, zip_code: Any = 
 
 
 def _clean_name(value: Any) -> str:
-	if value is None:
+	if pd.isna(value):
 		return ""
 	text = str(value).strip()
 	if not text or text.lower() == "nan":
 		return ""
 	return text
+
+
+def _diet_text(value: Any) -> str:
+	text = _clean_name(value)
+	return "" if text.casefold() in {"no", "none", "no restrictions", "nka", "n/a", "na", "-"} else text
 
 
 def _extract_quadrant_abbreviation(value: Any) -> str:
@@ -916,14 +922,7 @@ class FirestoreMigration:
 
 	def parse_referral_entity(self, row: Dict[str, Any], referral_form_records=None) -> Dict[str, Any]:
 		import re
-		# Helper to normalize missing/NaN-like strings to empty
-		def _clean(value: Any) -> str:
-			if value is None:
-				return ""
-			text = str(value).strip()
-			if not text or text.lower() == "nan":
-				return ""
-			return text
+		_clean = _clean_name
 		ORG_KEYWORDS = [
 			'inc', 'llc', 'community', 'center', 'clinic', 'hospital', 'foundation', 'services', 'university', 'school', 'church', 'ministry', 'group', 'association', 'org', 'organization', 'society', 'network', 'coalition', 'committee', 'trust', 'partners', 'partnership', 'agency', 'plan', 'health', 'medical', 'development', 'corporation', 'corp', 'company', 'council', 'board', 'office', 'program', 'initiative', 'project', 'team', 'club', 'district', 'authority', 'commission', 'federation', 'institute', 'alliance', 'enterprise', 'cooperative', 'co-op', 'gov', 'government', 'dc', 'department', 'division', 'unit', 'branch', 'chapter', 'league', 'union', 'coordinator', 'caseworker', 'case manager', 'social worker', 'advocate', 'counselor', 'therapist', 'volunteer', 'director', 'manager', 'lead', 'assistant', 'liaison', 'consultant', 'specialist', 'worker', 'coach', 'advisor', 'supervisor', 'psh', 'rapid re-housing', 'rrh', 'housing', 'food', 'bank', 'clinic', 'center', 'program', 'services', 'office', 'department', 'division', 'unit', 'team', 'project', 'initiative', 'agency', 'foundation', 'society', 'network', 'coalition', 'committee', 'trust', 'partners', 'partnership', 'association', 'enterprise', 'cooperative', 'co-op', 'gov', 'government', 'dc', 'school', 'church', 'ministry', 'club', 'district', 'authority', 'commission', 'federation', 'institute', 'alliance', 'company', 'corporation', 'corp', 'council', 'board', 'office', 'program', 'initiative', 'project', 'team', 'club', 'district', 'authority', 'commission', 'federation', 'institute', 'alliance', 'enterprise', 'cooperative', 'co-op', 'gov', 'government', 'dc', 'department', 'division', 'unit', 'branch', 'chapter', 'league', 'union'
 		]
@@ -957,38 +956,19 @@ class FirestoreMigration:
 		if matched:
 			# Prefer the canonical referral-form headers from ETL/README.md,
 			# but fall back to older names if present so we work with either export.
-			name_val = (
-				matched.get('Name (case manager)')
-				or matched.get('Name')
-				or ""
-			)
-			org_val = (
-				matched.get('Agency name')
-				or matched.get('Organization')
-				or ""
-			)
-			phone_val = (
-				matched.get('Phone contact')
-				or matched.get('Phone')
-				or ""
-			)
-			email_val = (
-				matched.get('Email Address')
-				or matched.get('Email')
-				or ""
-			)
-			return {
-				"id": "",  # Will be set after referral insert
-				"name": str(name_val).strip(),
-				"organization": str(org_val).strip(),
-				"phone": str(phone_val).strip(),
-				"email": str(email_val).strip(),
-			}
+			name = _clean(matched.get("Name (case manager)")) or _clean(matched.get("Name"))
+			org = _clean(matched.get("Agency name")) or _clean(matched.get("Organization"))
+			if name or org:
+				return {
+					"id": "",
+					"name": name,
+					"organization": org,
+					"phone": _clean(matched.get("Phone contact")) or _clean(matched.get("Phone")),
+					"email": _clean(matched.get("Email Address")) or _clean(matched.get("Email")),
+				}
 		# ...existing code...
 		# Normalize internet-based sources
-		INTERNET_KEYWORDS = [
-			'internet search', 'online search', 'facebook', 'website', 'web', 'google', 'internet', 'online', 'www', 'search'
-		]
+		internet_source = re.compile(r"\b(?:facebook|websites?|web|googled?|internet|online|www|search)\b", re.I)
 		# Check explicit fields first (clean NaN/missing values)
 		case_manager_name = _clean(row.get("Name_case_manager", ""))
 		agency_name = _clean(row.get("Agency_name", ""))
@@ -1003,13 +983,10 @@ class FirestoreMigration:
 				n, o = split_ambiguous(case_manager_name)
 				if looks_like_org(o):
 					case_manager_name, agency_name = n, o
-		if agency_name and not case_manager_name:
-			if looks_like_person(agency_name):
-				case_manager_name, agency_name = agency_name, ""
-			elif not looks_like_org(agency_name):
-				n, o = split_ambiguous(agency_name)
-				if looks_like_person(n):
-					case_manager_name, agency_name = n, o
+		if agency_name and not case_manager_name and not looks_like_org(agency_name):
+			n, o = split_ambiguous(agency_name)
+			if o and looks_like_person(n):
+				case_manager_name, agency_name = n, o
 		# If both are filled but one is org and one is person, assign accordingly
 		if case_manager_name and agency_name:
 			if looks_like_org(case_manager_name) and looks_like_person(agency_name):
@@ -1019,18 +996,9 @@ class FirestoreMigration:
 			case_manager_name = ""
 		if not agency_name and case_manager_name and looks_like_org(case_manager_name):
 			agency_name, case_manager_name = case_manager_name, ""
-		# Fallback: if both are blank, assign ambiguous value to org
-		if not case_manager_name and not agency_name:
-			ambiguous = str(row.get("Name_case_manager", "")).strip() or str(row.get("Agency_name", "")).strip()
-			if ambiguous:
-				n, o = split_ambiguous(ambiguous)
-				if looks_like_person(n):
-					case_manager_name, agency_name = n, o
-				else:
-					case_manager_name, agency_name = "", ambiguous
 		# Normalize if matches internet keywords
 		combined = f"{case_manager_name} {agency_name}".lower()
-		if any(k in combined for k in INTERNET_KEYWORDS):
+		if internet_source.search(combined):
 			return {"id": "", "name": "", "organization": "Internet Search", "phone": "", "email": ""}
 		if case_manager_name or agency_name:
 			return {
@@ -1041,10 +1009,10 @@ class FirestoreMigration:
 				"email": case_manager_email
 			}
 		# Otherwise, try to parse from REFERRAL_ENTITY field (or Excel 'REFERRAL ENTITY')
-		referral_entity = _clean(row.get("REFERRAL_ENTITY") or row.get("REFERRAL ENTITY", ""))
+		referral_entity = _clean(row.get("REFERRAL_ENTITY")) or _clean(row.get("REFERRAL ENTITY"))
 		if referral_entity:
 			# Normalize if matches internet keywords
-			if any(k in referral_entity.lower() for k in INTERNET_KEYWORDS):
+			if internet_source.search(referral_entity):
 				return {"id": "", "name": "", "organization": "Internet Search", "phone": "", "email": ""}
 		# ...existing code...
 		"""
@@ -1067,7 +1035,7 @@ class FirestoreMigration:
 			}
         
 		# Otherwise, try to parse from REFERRAL_ENTITY field (supports both JSON and Excel headers)
-		referral_entity = _clean(row.get("REFERRAL_ENTITY") or row.get("REFERRAL ENTITY", ""))
+		referral_entity = _clean(row.get("REFERRAL_ENTITY")) or _clean(row.get("REFERRAL ENTITY"))
 		if referral_entity:
 			import re
             
@@ -1150,7 +1118,8 @@ class FirestoreMigration:
 					words = referral_entity.split()
 					for i, word in enumerate(words):
 						if any(ind in word.lower() for ind in org_indicators):
-							if i > 0:
+							# A single leading word may be part of the agency (e.g. Research Institute).
+							if i >= 2:
 								result["name"] = ' '.join(words[:i]).strip()
 								result["organization"] = ' '.join(words[i:]).strip()
 							else:
@@ -1203,6 +1172,73 @@ class FirestoreMigration:
 					live.update(layout)
 				except Exception:
 					pass
+	def _find_referral(self, collection, referral, cache):
+		name, org = referral["name"], referral["organization"]
+		lookups = []
+		if referral["email"]:
+			lookups.append({"email": referral["email"]})
+		lookups.append({"name": name, "organization": org})
+		if name and org:
+			lookups.append({"name": org, "organization": name})
+		for fields in lookups:
+			query = collection
+			for field, value in fields.items():
+				query = query.where(filter=FieldFilter(field, "==", value))
+			for match in query.stream():
+				# Include pending contact changes when a second query finds this document.
+				yield cache.get(match.reference) or (match.reference, match.to_dict(), match.update_time)
+
+	def _resolve_referral(self, referral, cache, batch, updates):
+		def identity(data):
+			return (_clean_name(data.get("name")).casefold(), _clean_name(data.get("organization")).casefold())
+
+		def contact(data, field):
+			value = _clean_name(data.get(field)).casefold()
+			return "" if value == f"no {field}" else value
+
+		key = identity(referral)
+		keys = [key]
+		if all(key):
+			keys.append(key[::-1])
+		email = contact(referral, "email")
+
+		def compatible(entry):
+			_, data, _ = entry
+			if identity(data) not in keys:
+				return False
+			stored_email = contact(data, "email")
+			if email and stored_email and email != stored_email:
+				return False
+			# An agency alone cannot identify a person. Never enrich an unnamed record.
+			return bool(key[0]) or all(
+				not contact(referral, field) or contact(referral, field) == contact(data, field)
+				for field in ("email", "phone")
+			)
+
+		collection = self.db.collection(self.referral_collection_name)
+		candidates = (entry for k in keys for entry in cache.get(k, []))
+		entry = next(filter(compatible, candidates), None)
+		if entry is None:
+			entry = next(filter(compatible, self._find_referral(collection, referral, cache)), None)
+			if entry is None:
+				ref = collection.document()
+				data = {**referral, **missing_contact_fields(referral)}
+				if self.create_only:
+					batch.create(ref, data)
+				else:
+					ref.set(data)
+				entry = (ref, data, None)
+			cache[entry[0]] = entry
+			cache.setdefault(identity(entry[1]), []).append(entry)
+
+		ref, data, version = entry
+		for field in ("email", "phone"):
+			if key[0] and contact(referral, field) and not contact(data, field):
+				# Commit after any pending create, guarding existing records against concurrent edits.
+				changes = updates.setdefault(ref, (version, {}))[1]
+				changes[field] = data[field] = referral[field]
+		return ref.id
+
 	def import_batch(self, records: List[Dict[str, Any]], batch_num: int = None, total_batches: int = None) -> tuple:
 		batch = self.db.batch()
 		successful = 0
@@ -1219,8 +1255,9 @@ class FirestoreMigration:
 		failed_inserts = []
 		failed_client_inserts = []
 		failed_referral_inserts = []
-		# For deduplication of referrals in this batch: map dedup_key -> referral_doc_id
 		referral_cache = {}
+		referral_updates = {}
+		internet_id = None
 		# Debug: show how many records are in this batch (debug level only)
 		logger.debug(f"[DEBUG] import_batch: received {total_records} records")
 		# Load existing failed inserts if file exists
@@ -1324,17 +1361,23 @@ class FirestoreMigration:
 					referral = {
 						"name": str(base_ref.get("name", "")),
 						"organization": str(base_ref.get("organization", "")),
-						"email": str(transformed.get("_referralContactEmail", "")),
-						"phone": normalize_phone_for_save(transformed.get("_referralContactPhone", "")),
+						"email": _clean_name(transformed.get("_referralContactEmail")),
+						"phone": normalize_phone_for_save(_clean_name(transformed.get("_referralContactPhone"))),
 					}
-				# Full ETL prunes contactless referrals before promotion. Mirror that
-				# cleanup when create-only imports write directly to production.
-				if (
-					self.create_only
-					and referral
-					and not str(referral.get("email") or "").strip()
-					and not str(referral.get("phone") or "").strip()
-				):
+				if referral and referral["email"].casefold() == "no email":
+					referral["email"] = ""
+				if referral and referral["phone"].casefold() == "no phone":
+					referral["phone"] = ""
+				if referral and not referral["phone"] and referral["organization"].casefold() != "internet search":
+					for field in ("Phone_contact_case_manager", "Phone contact (case manager) - Please enter phone in (xxx) xxx-xxxx format"):
+						phone = _clean_name(row.get(field))
+						if phone and phone.casefold() != "no phone":
+							referral["phone"] = normalize_phone_for_save(phone)
+							break
+				empty_sources = {"", "none"}
+				if referral and not (referral["phone"] or referral["email"]):
+					empty_sources.update({"n/a", "na", "unknown", "tbd", "-", "self"})
+				if referral and all(referral[key].strip().casefold() in empty_sources for key in ("name", "organization")):
 					transformed["referralEntity"] = {
 						"id": "",
 						"name": "",
@@ -1343,146 +1386,31 @@ class FirestoreMigration:
 					referral = None
 				# Only insert if we have at least a name or organization
 				if referral and (referral.get("name") or referral.get("organization")):
-					referral_insert_failed = False
-					# Normalize internet-based referrals for deduplication
-					is_internet = str(referral.get("organization", "")).strip().lower() == "internet search"
-					if is_internet:
-						# Try to find existing 'Internet Search' referral
-						ref_coll = self.db.collection(self.referral_collection_name)
-						internet_filter = FieldFilter("organization", "==", "Internet Search")
-						query = ref_coll.where(filter=internet_filter)
-						existing = list(query.limit(1).stream())
-						if existing:
-							referral_doc_id = existing[0].id
-							logger.debug(f"Reusing existing 'Internet Search' referral with id {referral_doc_id}")
-							if "referralEntity" in transformed and transformed["referralEntity"] is not None:
-								transformed["referralEntity"]["id"] = referral_doc_id
-						else:
-							# Insert new 'Internet Search' referral
-							referral_doc = {
-								"name": "",
-								"organization": "Internet Search",
-								"email": "",
-								"phone": ""
-							}
-							try:
-								ref_ref = self.db.collection(self.referral_collection_name).document()
-								if self.create_only:
-									batch.create(ref_ref, referral_doc)
+					try:
+						if referral["organization"].strip().casefold() == "internet search":
+							if not internet_id:
+								collection = self.db.collection(self.referral_collection_name)
+								query = collection.where(filter=FieldFilter("organization", "==", "Internet Search"))
+								existing = next(iter(query.limit(1).stream()), None)
+								if existing:
+									internet_id = existing.id
 								else:
-									ref_ref.set(referral_doc)
-								referral_doc_id = ref_ref.id
-								logger.debug(f"Inserted new 'Internet Search' referral with id {referral_doc_id}")
-								if "referralEntity" in transformed and transformed["referralEntity"] is not None:
-									transformed["referralEntity"]["id"] = referral_doc_id
-							except Exception as e:
-								logger.error(f"[ERROR] Failed to insert 'Internet Search' referral: {e}")
-								failed_referral_inserts.append({"referral": referral_doc, "error": str(e)})
-								referral_insert_failed = True
-					else:
-						# Deduplicate by email if present, else by name+organization, and also check for swapped/combined fields
-						dedup_key = None
-						if referral.get("email"):
-							dedup_key = str(referral["email"]).strip().lower()
-						else:
-							name = str(referral.get("name", "")).strip().lower()
-							org = str(referral.get("organization", "")).strip().lower()
-							dedup_key = (name, org)
-						# If we've already resolved this referral in this batch, just reuse the cached id
-						if dedup_key and dedup_key in referral_cache:
-							referral_doc_id = referral_cache[dedup_key]
-							if "referralEntity" in transformed and transformed["referralEntity"] is not None:
-								transformed["referralEntity"]["id"] = referral_doc_id
-						else:
-							# Check Firestore for existing referral with same or swapped fields
-							found_existing = False
-							ref_coll = self.db.collection(self.referral_collection_name)
-							if referral.get("email"):
-								email_filter = FieldFilter("email", "==", referral["email"])
-								query = ref_coll.where(filter=email_filter)
-								existing = list(query.limit(1).stream())
-								if existing:
-									referral_doc_id = existing[0].id
-									logger.debug(f"Reusing existing referral by email with id {referral_doc_id}")
-									if "referralEntity" in transformed and transformed["referralEntity"] is not None:
-										transformed["referralEntity"]["id"] = referral_doc_id
-									referral_cache[dedup_key] = referral_doc_id
-									found_existing = True
-							if not found_existing:
-								# Try name/org match, and swapped
-								name_filter = FieldFilter("name", "==", referral.get("name", ""))
-								org_filter = FieldFilter("organization", "==", referral.get("organization", ""))
-								query = ref_coll.where(filter=name_filter).where(filter=org_filter)
-								existing = list(query.limit(1).stream())
-								if not existing and referral.get("name") and referral.get("organization"):
-									# Try swapped
-									name_swapped = FieldFilter("name", "==", referral.get("organization", ""))
-									org_swapped = FieldFilter("organization", "==", referral.get("name", ""))
-									query_swapped = ref_coll.where(filter=name_swapped).where(filter=org_swapped)
-									existing = list(query_swapped.limit(1).stream())
-								if not existing and referral.get("name") and not referral.get("organization"):
-									# Try org in name field
-									org_from_name = FieldFilter("organization", "==", referral.get("name", ""))
-									query_org = ref_coll.where(filter=org_from_name)
-									existing = list(query_org.limit(1).stream())
-								if existing:
-									referral_doc_id = existing[0].id
-									logger.debug(f"Reusing existing referral by name/org with id {referral_doc_id}")
-									if "referralEntity" in transformed and transformed["referralEntity"] is not None:
-										transformed["referralEntity"]["id"] = referral_doc_id
-									referral_cache[dedup_key] = referral_doc_id
-									found_existing = True
-							if not found_existing:
-								# Build referral doc
-								phone_from_referral = normalize_phone_for_save(referral.get("phone", ""))
-								referral_doc = {
-									"name": str(referral.get("name", "")),
-									"organization": str(referral.get("organization", "")),
-									"email": str(referral.get("email", "")),
-									# Prefer phone from the matched referralEntity (client referral form),
-									# but fall back to phone fields on the main client row if missing.
-									"phone": phone_from_referral,
-								}
-								# If we still don't have a phone, try to get it from row if available
-								phone_fields = [
-									row.get("Phone_contact_case_manager", ""),
-									row.get("Phone contact (case manager) - Please enter phone in (xxx) xxx-xxxx format", "")
-								]
-								for pf in phone_fields:
-									if not referral_doc["phone"] and pf and str(pf).strip():
-										referral_doc["phone"] = normalize_phone_for_save(pf)
-										break
-								# Insert into referral collection and get the doc ID
-								try:
-									ref_ref = self.db.collection(self.referral_collection_name).document()
+									ref = collection.document("internet-search")
+									data = {"name": "", "organization": "Internet Search", **missing_contact_fields({})}
 									if self.create_only:
-										batch.create(ref_ref, referral_doc)
+										if not ref.get().exists:
+											batch.create(ref, data)
 									else:
-										ref_ref.set(referral_doc)
-									referral_doc_id = ref_ref.id
-									ref_name = str(referral_doc.get("name", "")).strip() or "<no name>"
-									ref_org = str(referral_doc.get("organization", "")).strip() or "<no org>"
-									# Quiet per-record console output: keep details only in debug logs
-									logger.debug(
-										f"[REF] Inserted referral into {self.referral_collection_name}: "
-										f"{ref_name} - {ref_org} (id {referral_doc_id})"
-									)
-									# Set the referralEntity.id in the client profile
-									if "referralEntity" in transformed and transformed["referralEntity"] is not None:
-										transformed["referralEntity"]["id"] = referral_doc_id
-									referral_cache[dedup_key] = referral_doc_id
-								except Exception as e:
-									ref_name = str(referral_doc.get("name", "")).strip() or "<no name>"
-									ref_org = str(referral_doc.get("organization", "")).strip() or "<no org>"
-									logger.error(
-										f"[ERROR] Failed to insert referral into {self.referral_collection_name} | "
-										f"Name: {ref_name} | "
-										f"Organization: {ref_org} | "
-										f"Error: {str(e)}"
-									)
-									failed_referral_inserts.append({"referral": referral_doc, "error": str(e)})
-									referral_insert_failed = True
-					if referral_insert_failed:
+										ref.set(data)
+									internet_id = ref.id
+							transformed["referralEntity"]["id"] = internet_id
+						else:
+							transformed["referralEntity"]["id"] = self._resolve_referral(
+								referral, referral_cache, batch, referral_updates
+							)
+					except Exception as e:
+						logger.error(f"Failed to resolve referral: {e}")
+						failed_referral_inserts.append({"referral": referral, "error": str(e)})
 						failed += 1
 						failed_inserts.append(row)
 						failed_client_inserts.append({
@@ -1549,6 +1477,9 @@ class FirestoreMigration:
 		logger.debug(f"[DEBUG] Batch summary: {skipped_inactive} inactive, {skipped_duplicate} duplicates, {skipped} total skipped, {successful} to insert")
 		try:
 			if successful > 0:
+				for ref, (version, changes) in referral_updates.items():
+					option = self.db.write_option(last_update_time=version) if version else None
+					batch.update(ref, changes, option=option)
 				batch.commit()
 				logger.info(f"Successfully committed batch with {successful} records")
 			self.stats.skipped_records += skipped
@@ -1949,10 +1880,8 @@ class FirestoreMigration:
 	# (For brevity, only transform_record is shown here, but in the actual patch, all methods from FirestoreMigration are included)
 
 	def parse_dietary_restrictions(self, diet_type_str: str, restrictions_str: str) -> Dict[str, Any]:
-		"""
-		Python port of the JavaScript parseDietaryRestrictions function
-		Only puts unrecognized items in 'otherText', not in 'foodAllergens'.
-		"""
+		"""Keep the original restriction wording alongside the searchable flags."""
+		text = _diet_text(restrictions_str)
 		restrictions = {
 			"lowSugar": False,
 			"kidneyFriendly": False,
@@ -1965,25 +1894,18 @@ class FirestoreMigration:
 			"noCookingEquipment": False,
 			"heartFriendly": False,
 			"foodAllergens": [],
-			"otherText": "",
-			"other": False,
 		}
 
-		# Filter out None, empty strings, and convert to strings
-		all_restrictions = []
-		for item in [diet_type_str, restrictions_str]:
-			if item is not None and str(item).strip():
-				all_restrictions.append(str(item))
-
-		if not all_restrictions:
-			return restrictions
-
-		# Join all restrictions and split by comma
-		combined_string = ','.join(all_restrictions)
-		parts = [s.strip().lower() for s in combined_string.split(',') if s.strip()]
-
-		other_parts = []
-		for part in parts:
+		other = [text] if text else []
+		standard_types = {
+			"other", "regular", "no special diet", "low sugar", "sugar", "sugar free",
+			"kidney", "kidney friendly", "kidney disease friendly", "vegan", "vegan diet", "vegetarian", "halal",
+			"microwave", "microwave only", "soft", "soft food", "soft food only", "sodium", "low sodium", "low-sodium",
+			"no cooking", "no cooking equipment", "heart", "heart healthy", "heart friendly",
+		}
+		diet_types = [_diet_text(value) for value in _clean_name(diet_type_str).split(",")]
+		for index, value in enumerate(diet_types + text.split(",")):
+			part = value.casefold()
 			if 'sugar' in part:
 				restrictions["lowSugar"] = True
 			elif 'kidney' in part:
@@ -2004,12 +1926,10 @@ class FirestoreMigration:
 				restrictions["noCookingEquipment"] = True
 			elif 'heart' in part:
 				restrictions["heartFriendly"] = True
-			else:
-				other_parts.append(part)
-
-		# Do not populate 'other' or 'otherText' fields
-		restrictions["other"] = False
-		restrictions["otherText"] = ""
+			if index < len(diet_types) and part and part not in standard_types and part != text.casefold():
+				other.append(value)
+		restrictions["otherText"] = ", ".join(other)
+		restrictions["other"] = bool(other)
 		return restrictions
 
 	def is_duplicate(self, first_name: str, last_name: str) -> bool:
@@ -2153,11 +2073,12 @@ class FirestoreMigration:
 
 		# Dietary restrictions and vulnerability fields: handle both JSON and Excel headers
 		restrictions = self.parse_dietary_restrictions(
-			row.get("Diettype") or row.get("Diet type"),
-			row.get("DietaryRestrictions")
-			or row.get("Dietary Restrictions")
-			or row.get("Dietary Preferences")
+			_clean_name(row.get("Diettype")) or _clean_name(row.get("Diet type")),
+			_clean_name(row.get("DietaryRestrictions")) or _clean_name(row.get("Dietary Restrictions")),
 		)
+		preferences = _diet_text(row.get("Dietary Preferences"))
+		if preferences:
+			restrictions["dietaryPreferences"] = preferences
 		main_vulnerability = row.get("MainVulnerability") or row.get("Client's Main Vulnerability\n(Classification)", "")
 		eligibility_database = row.get("Eligibility_database") or row.get("Eligibility", "")
 		unnamed_29 = row.get("Unnamed: 29", "")
@@ -2168,11 +2089,13 @@ class FirestoreMigration:
 		life_challenges = self.parse_life_challenges(main_vulnerability, eligibility_database, unnamed_29, further_information)
 		referral_entity = self.parse_referral_entity(row, referral_form_records=referral_form_records)
 		referral_phone = normalize_phone_for_save(referral_entity.get("phone", "")) if referral_entity else ""
+		if referral_phone.upper() == "NO PHONE":
+			referral_phone = ""
 		referral_email = referral_entity.get("email", "") if referral_entity else ""
 		notes_raw = row.get("Notes", "")
 		notes = "" if pd.isna(notes_raw) else str(notes_raw)
-		if not phone and referral_entity and referral_entity.get("phone"):
-			phone = normalize_phone_for_save(referral_entity["phone"])
+		if not phone and referral_phone:
+			phone = referral_phone
 			if notes:
 				notes += " | Phone number is from Referral Entity."
 			else:
@@ -2285,9 +2208,9 @@ class FirestoreMigration:
 		ward_from_coordinates = cached_ward or get_ward_from_coordinates(coordinates)
 		ward_value = normalize_ward_value(ward_from_coordinates or row.get("Ward"))
 
-		raw_end = row.get("EndDate") or row.get("End Date", "")
+		explicit_end = to_calendar_date(row.get("EndDate")) or to_calendar_date(row.get("End Date"))
 		# Carry a real date; normalize_client_dates converts it on write.
-		end_date_dt = to_calendar_date(raw_end) or self.default_end_date
+		end_date_dt = explicit_end or self.default_end_date
 
 		# Map recurrence using the same normalized categories as deliveryFreq.
 		recurrence = self._map_frequency_category(row.get("Frequency", ""))
@@ -2299,6 +2222,8 @@ class FirestoreMigration:
 		# Eastern, matching cloudrun-etl/update_active_status.py; a UTC "today" would
 		# disagree with the nightly job for five hours every evening.
 		today = datetime.now(EASTERN).date()
+		if explicit_end and explicit_end < today and str(row.get("Active")).strip().lower() in {"yes", "true", "1", "active"}:
+			logger.warning("Review client %s: marked active with expired end date %s; date retained", doc_id, explicit_end)
 		# Support legacy JSON fields and direct Excel headers ("Start Date").
 		raw_start = None
 		if row.get("StartDate_database") and str(row.get("StartDate_database")).strip():
@@ -2434,6 +2359,7 @@ def delete_temp_collections():
 		
 	except Exception as e:
 		print(f"❌ Error deleting temp collections: {e}")
+		raise
 
 def main():
 	COLLECTION_NAME = CLIENT_COLLECTION_NAME

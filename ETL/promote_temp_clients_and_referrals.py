@@ -241,6 +241,8 @@ def _confirm_production_only_client_removals(
         snapshot.id for snapshot in db.collection(PROD_CLIENTS_COLLECTION).stream()
     }
     production_only_ids = sorted(production_ids - temp_client_ids)
+    print(f"Clients: {len(temp_client_ids - production_ids)} new, "
+          f"{len(temp_client_ids & production_ids)} overwritten, {len(production_only_ids)} deleted.")
     if not production_only_ids:
         return
 
@@ -273,6 +275,8 @@ def _confirm_target() -> None:
         ).strip()
         if response == TARGET_CONFIRMATION:
             return
+        if response.lower() in {"", "no", "n", "cancel"}:
+            break
         print(
             f"Confirmation did not match {TARGET_CONFIRMATION!r}. "
             f"Try again ({attempt + 1}/3)."
@@ -283,17 +287,15 @@ def _confirm_target() -> None:
 def _run() -> None:
     db = _init_firestore()
 
-    # Show counts for sandbox collections so the operator has context.
-    temp_clients_count = len(list(db.collection(TEMP_CLIENTS_COLLECTION).stream()))
-    temp_referrals_count = len(list(db.collection(TEMP_REFERRAL_COLLECTION).stream()))
-
-    print("📊 Sandbox collection sizes before promotion:")
-    print(f"  📁 {TEMP_CLIENTS_COLLECTION}:  {temp_clients_count} docs")
-    print(f"  📁 {TEMP_REFERRAL_COLLECTION}: {temp_referrals_count} docs")
-    print()
-
     temp_client_ids = {snap.id for snap in db.collection(TEMP_CLIENTS_COLLECTION).stream()}
+    temp_referral_ids = {snap.id for snap in db.collection(TEMP_REFERRAL_COLLECTION).stream()}
+    production_referrals = {snap.id for snap in db.collection(PROD_REFERRAL_COLLECTION).stream()}
+    print("Planned production changes (matching records will lose app edits):")
+    print(f"Referrals: {len(temp_referral_ids - production_referrals)} new, "
+          f"{len(temp_referral_ids & production_referrals)} overwritten, "
+          f"{len(production_referrals - temp_referral_ids)} deleted.")
     _confirm_production_only_client_removals(db, temp_client_ids)
+    _confirm_target()
 
     # 1. Copy sandbox docs into production collections using the same IDs.
     print("🔁 Step 1/4: Copy sandbox docs into production collections...")
@@ -303,7 +305,6 @@ def _run() -> None:
 
     # 2. Remove stale production docs after all replacement writes succeed.
     print("🧹 Step 2/4: Delete stale production docs (client-profile2, referral)...")
-    temp_referral_ids = {snap.id for snap in db.collection(TEMP_REFERRAL_COLLECTION).stream()}
     _delete_docs_not_in_ids(db, PROD_CLIENTS_COLLECTION, temp_client_ids)
     _delete_docs_not_in_ids(db, PROD_REFERRAL_COLLECTION, temp_referral_ids)
     print()
@@ -322,7 +323,7 @@ def _run() -> None:
     print("🎉 Promotion completed.")
 
 
-def main(*, skip_target_confirmation: bool = False) -> None:
+def main() -> None:
     """Entry point with error logging to a per-step log file.
 
     Any unhandled exception during this promotion phase will be logged to
@@ -332,8 +333,6 @@ def main(*, skip_target_confirmation: bool = False) -> None:
 
     logger.info("Starting promote_temp_clients_and_referrals ETL step.")
     try:
-        if not skip_target_confirmation:
-            _confirm_target()
         _run()
         logger.info("Completed promote_temp_clients_and_referrals ETL step.")
     except Exception:

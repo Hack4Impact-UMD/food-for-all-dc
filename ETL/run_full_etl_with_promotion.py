@@ -5,17 +5,16 @@ Pipeline steps (in order):
 1. Run firebase_migration_v2.main(), which is currently configured to
    write clients into "temp-profile2" and case workers into
    "temp-referral".
-2. Run prune_temp_referrals_no_contact.main() to delete sandbox
-   referrals with no contact info and reset linked sandbox clients'
-   referralEntity to a neutral "None" organization.
+2. Run prune_temp_referrals_no_contact.main() to fill missing sandbox
+   contact fields without deleting referrals or resetting client links.
 3. Run cleanup_temp_referrals_name_from_org.main() to apply any
    name/organization cleanup heuristics to the sandbox "temp-referral"
    collection.
 4. Run promote_temp_clients_and_referrals.main() to:
-   - Delete all existing documents from "client-profile2" and
-     "referral".
+   - Preview replacements and deletions and require typed confirmation.
    - Copy all docs from "temp-profile2" -> "client-profile2" and
      from "temp-referral" -> "referral" using the same IDs.
+   - Delete production clients and referrals absent from staging.
    - Remove non-ETL tags from client tag metadata, retaining only
      "Saturday Delivery" and "TEFAPOnFile".
    - Delete all docs from the sandbox collections.
@@ -53,7 +52,7 @@ import firebase_migration_v2
 import prune_temp_referrals_no_contact
 import cleanup_temp_referrals_name_from_org
 import promote_temp_clients_and_referrals
-from etl_config import PROJECT_ID
+from etl_config import PROJECT_ID, PRODUCTION_PROJECT_ID, initialize_firebase
 
 
 ROUTE_EVENTS_COLLECTION = "events"
@@ -126,7 +125,11 @@ def main() -> None:
 
   rprint(Panel.fit("🚀 [bold]Food For All DC ETL[/bold]", subtitle="temp → cleaned → production"))
 
-  promote_temp_clients_and_referrals._confirm_target()
+  if PROJECT_ID != PRODUCTION_PROJECT_ID:
+    raise RuntimeError(f"Full ETL requires {PRODUCTION_PROJECT_ID}; configured project is {PROJECT_ID!r}.")
+  db = initialize_firebase()
+  if db.project != PRODUCTION_PROJECT_ID:
+    raise RuntimeError(f"Full ETL requires {PRODUCTION_PROJECT_ID}; Firestore client targets {db.project!r}.")
   delete_routes = _prompt_delete_routes(console)
   if delete_routes:
     rprint(
@@ -162,7 +165,7 @@ def main() -> None:
     )
   rprint("[green]✅ Completed[/green] firebase_migration_v2.\n")
 
-  rprint("[cyan]Step 2/4[/cyan] 🧹 Pruning sandbox referrals with no contact info (temp-referral / temp-profile2)...")
+  rprint("[cyan]Step 2/4[/cyan] Filling missing sandbox referral contacts (temp-referral)...")
   prune_temp_referrals_no_contact.main()
   rprint("[green]✅ Completed[/green] prune_temp_referrals_no_contact.\n")
 
@@ -171,7 +174,7 @@ def main() -> None:
   rprint("[green]✅ Completed[/green] cleanup_temp_referrals_name_from_org.\n")
 
   rprint("[cyan]Step 4/4[/cyan] 🔁 Promoting sandbox clients/referrals into production collections...")
-  promote_temp_clients_and_referrals.main(skip_target_confirmation=True)
+  promote_temp_clients_and_referrals.main()
 
   if delete_routes:
     rprint(

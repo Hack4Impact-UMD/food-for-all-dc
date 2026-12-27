@@ -849,18 +849,20 @@ const Spreadsheet: React.FC = () => {
           );
           other.forEach((item, i) =>
             chips.push(
-              <Chip
-                key={`other-${item}-${i}`}
-                label={item}
-                size="small"
-                sx={{
-                  backgroundColor: "var(--color-other-restriction-background)",
-                  color: "var(--color-other-restriction-text)",
-                  fontWeight: 500,
-                  mr: 0.5,
-                  mb: 0.5,
-                }}
-              />
+              <Tooltip key={`other-${item}-${i}`} title={item} arrow>
+                <Chip
+                  label={item}
+                  tabIndex={0}
+                  size="small"
+                  sx={{
+                    backgroundColor: "var(--color-other-restriction-background)",
+                    color: "var(--color-other-restriction-text)",
+                    fontWeight: 500,
+                    mr: 0.5,
+                    mb: 0.5,
+                  }}
+                />
+              </Tooltip>
             )
           );
           return chips.length > 0 ? (

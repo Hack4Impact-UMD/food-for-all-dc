@@ -16,6 +16,25 @@ import promote_temp_referrals_to_referral as referral_promotion
 
 
 class DeleteRouteDataTests(TestCase):
+  def test_full_run_rejects_wrong_configuration_before_initializing(self) -> None:
+    with (
+      patch.object(pipeline, "PROJECT_ID", "wrong-project"),
+      patch.object(pipeline, "initialize_firebase") as initialize,
+      self.assertRaisesRegex(RuntimeError, "configured project"),
+    ):
+      pipeline.main()
+    initialize.assert_not_called()
+
+  def test_full_run_rejects_wrong_firestore_client_before_import(self) -> None:
+    with (
+      patch.object(pipeline, "PROJECT_ID", "food-for-all-dc-ffa"),
+      patch.object(pipeline, "initialize_firebase", return_value=Mock(project="wrong-project")),
+      patch.object(pipeline.firebase_migration_v2, "main") as migrate,
+      self.assertRaisesRegex(RuntimeError, "Firestore client targets"),
+    ):
+      pipeline.main()
+    migrate.assert_not_called()
+
   def test_add_only_mode_disables_route_deletion_without_prompting(self) -> None:
     console = Mock()
 
@@ -71,7 +90,8 @@ class DeleteRouteDataTests(TestCase):
 
     with (
       patch.dict("os.environ", {"MIGRATION_LIMIT_RECORDS": ""}),
-      patch.object(promotion, "_confirm_target"),
+      patch.object(pipeline, "PROJECT_ID", "food-for-all-dc-ffa"),
+      patch.object(pipeline, "initialize_firebase", return_value=Mock(project="food-for-all-dc-ffa")),
       patch.object(pipeline, "_prompt_delete_routes", return_value=True),
       patch.object(pipeline.firebase_migration_v2, "main", return_value=migration_stats),
       patch.object(pipeline.prune_temp_referrals_no_contact, "main"),
@@ -95,17 +115,21 @@ class DeleteRouteDataTests(TestCase):
 
     with (
       patch.dict("os.environ", {"MIGRATION_LIMIT_RECORDS": ""}),
-      patch.object(promotion, "_confirm_target"),
+      patch.object(pipeline, "PROJECT_ID", "food-for-all-dc-ffa"),
+      patch.object(pipeline, "initialize_firebase", return_value=Mock(project="food-for-all-dc-ffa")),
+      patch("builtins.input") as prompt,
       patch.object(pipeline, "_prompt_delete_routes", return_value=False),
       patch.object(pipeline.firebase_migration_v2, "main", return_value=migration_stats),
       patch.object(pipeline.prune_temp_referrals_no_contact, "main"),
       patch.object(pipeline.cleanup_temp_referrals_name_from_org, "main"),
-      patch.object(pipeline.promote_temp_clients_and_referrals, "main"),
+      patch.object(pipeline.promote_temp_clients_and_referrals, "main") as promote,
       patch.object(pipeline, "_delete_route_data") as delete_route_data,
       patch.object(pipeline, "rprint"),
     ):
       pipeline.main()
 
+    prompt.assert_not_called()
+    promote.assert_called_once_with()
     delete_route_data.assert_not_called()
 
 
@@ -169,6 +193,18 @@ class ProductionOnlyClientTests(TestCase):
     with patch("builtins.input", return_value="PROMOTE TO wrong-project"):
       with self.assertRaisesRegex(RuntimeError, "Promotion cancelled"):
         promotion._confirm_target()
+
+  def test_matching_clients_still_require_approval_before_writes(self):
+    database = Mock()
+    database.collection.return_value.stream.return_value = [SimpleNamespace(id="same")]
+    with (
+      patch.object(promotion, "_init_firestore", return_value=database),
+      patch.object(promotion, "_copy_collection") as copy,
+      patch("builtins.input", return_value=""),
+      self.assertRaisesRegex(RuntimeError, "Promotion cancelled"),
+    ):
+      promotion._run()
+    copy.assert_not_called()
 
   def test_requires_confirmation_before_removing_app_created_clients(self) -> None:
     database = Mock()

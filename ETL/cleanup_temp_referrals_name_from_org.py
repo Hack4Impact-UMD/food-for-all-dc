@@ -1,7 +1,7 @@
 """Cleanup script for temp-referral: pull person name out of organization.
 
 This script makes *targeted* edits to the sandbox case worker collection
-"temp-referral" only. It looks for documents where:
+"temp-referral" and synchronizes linked "temp-profile2" clients. It looks for documents where:
 
     - "name" is empty or missing, and
     - "organization" looks like it contains a leading person name followed by
@@ -29,6 +29,7 @@ import logging
 from typing import List
 
 from firebase_admin import firestore
+from google.cloud.firestore_v1.base_query import FieldFilter
 from etl_config import initialize_firebase
 
 TEMP_REFERRAL_COLLECTION = "temp-referral"
@@ -125,33 +126,16 @@ def _looks_person_like(value: str) -> bool:
     return True
 
 
-def _looks_two_word_person_name(value: str) -> bool:
-    """Heuristic: value is exactly two capitalized words that don't look org-like.
-
-    Example match: "Debra Burton".
-    Example non-match: "Food and" (second word not capitalized) or
-    "Mary Center" (second word contains org keyword "center").
-    """
-
-    tokens = (value or "").strip().split()
-    if len(tokens) != 2:
-        return False
-
-    first, last = tokens
-    if not (first and last):
-        return False
-
-    # Both start with uppercase letters.
-    if not (first[0].isalpha() and first[0].isupper()):
-        return False
-    if not (last[0].isalpha() and last[0].isupper()):
-        return False
-
-    # Last name shouldn't look like an org keyword (e.g., "Center").
-    if _is_org_like(last):
-        return False
-
-    return True
+def _rename_referral(db, snap, name: str, organization: str) -> None:
+    linked = db.collection("temp-profile2").where(
+        filter=FieldFilter("referralEntity.id", "==", snap.id)
+    )
+    for client in linked.stream():
+        client.reference.update({
+            "referralEntity.name": name,
+            "referralEntity.organization": organization,
+        })
+    snap.reference.update({"name": name, "organization": organization})
 
 
 def _is_mostly_numeric(value: str) -> bool:
@@ -223,6 +207,8 @@ def _run() -> None:
         data = snap.to_dict() or {}
         name = str(data.get("name") or "").strip()
         org = str(data.get("organization") or "").strip()
+        if org == "Internet Search":
+            continue
 
         before_name = name
         before_org = org
@@ -300,10 +286,7 @@ def _run() -> None:
 
         if new_name is not None and new_org is not None:
             if new_name != before_name or new_org != before_org:
-                snap.reference.update({
-                    "name": new_name,
-                    "organization": new_org,
-                })
+                _rename_referral(db, snap, new_name, new_org)
                 updated += 1
             continue
 
@@ -316,19 +299,9 @@ def _run() -> None:
             lowered_first = tokens[0].rstrip(".").lower()
             title_prefixes = {"mr", "mrs", "ms", "miss", "dr"}
 
-            title_match = lowered_first in title_prefixes
-            two_word_name_match = _looks_two_word_person_name(org)
-
-            if title_match or two_word_name_match:
-                new_name = org.strip()
-                new_org = ""
-
-                if new_name != before_name or new_org != before_org:
-                    snap.reference.update({
-                        "name": new_name,
-                        "organization": new_org,
-                    })
-                    updated += 1
+            if lowered_first in title_prefixes:
+                _rename_referral(db, snap, org, "")
+                updated += 1
                 continue
 
         # ------------------------------------------------------------------
@@ -368,10 +341,7 @@ def _run() -> None:
         if new_name is not None and new_org is not None:
             # Skip no-op cases.
             if new_name != before_name or new_org != before_org:
-                snap.reference.update({
-                    "name": new_name,
-                    "organization": new_org,
-                })
+                _rename_referral(db, snap, new_name, new_org)
                 updated += 1
             continue
 
@@ -380,10 +350,7 @@ def _run() -> None:
         # garbage (e.g., just "235" or a phone) when we already have a name.
         # ------------------------------------------------------------------
         if name and org and _is_mostly_numeric(org):
-            snap.reference.update({
-                "name": name,
-                "organization": "",
-            })
+            _rename_referral(db, snap, name, "")
             updated += 1
 
     # Close progress display cleanly if it was started.

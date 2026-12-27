@@ -10,6 +10,33 @@ const DIETARY_RESTRICTION_LABELS: Array<[string, string]> = [
   ["heartFriendly", "Heart Friendly"],
 ];
 
+const DISPLAY_LABELS = [
+  ...DIETARY_RESTRICTION_LABELS,
+  ["noCookingEquipment", "No Cooking Equipment"],
+  ["glutenFree", "Gluten Free"],
+  ["nutFree", "Nut Free"],
+  ["dairyFree", "Dairy Free"],
+  ["kosher", "Kosher"],
+];
+
+export const deliveryRestrictionLabels = (data?: Record<string, unknown>): string[] => {
+  if (!data) return [];
+  const labels = DISPLAY_LABELS.filter(([key]) => data[key] === true).map(([, label]) => label);
+  if (Array.isArray(data.foodAllergens)) {
+    for (const item of data.foodAllergens) {
+      if (typeof item === "string" && item.trim()) labels.push(`Allergy: ${item.trim()}`);
+    }
+  }
+  const other = Array.isArray(data.other) ? data.other : [data.other];
+  for (const item of [...other, data.otherText]) {
+    if (typeof item === "string" && item.trim()) labels.push(`Other: ${item.trim()}`);
+  }
+  if (data.other === true && !labels.some((label) => label.startsWith("Other: "))) {
+    labels.push("Other");
+  }
+  return labels;
+};
+
 export const formatDietaryRestrictionsForExport = (
   dietaryRestrictions:
     | {
