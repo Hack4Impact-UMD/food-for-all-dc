@@ -623,13 +623,16 @@ export default function DownloadTefapFormsPage({
                 </TableRow>
               )}
               itemContent={(_, group) => {
-                const cell = group.length === 1 ? "td" : "div";
+                const cell =
+                  group.length === 1
+                    ? ({ component: "td" } as const)
+                    : ({ component: "div", role: "cell" } as const);
                 const cells = (s: TefapSubmission, index: number) => {
                   const form = templateFor(s, forms);
                   const label = `${s.clientName} ${formLabel(s)} (${s.id})`;
                   return (
                     <React.Fragment key={s.id}>
-                      <TableCell component={cell} padding="checkbox">
+                      <TableCell {...cell} padding="checkbox">
                         <Checkbox
                           inputProps={{ "aria-label": `Select ${label}` }}
                           disabled={busy}
@@ -642,7 +645,7 @@ export default function DownloadTefapFormsPage({
                           }}
                         />
                       </TableCell>
-                      <TableCell component={cell}>
+                      <TableCell {...cell}>
                         {index === 0 &&
                           (s.clientId ? (
                             <Link
@@ -655,7 +658,7 @@ export default function DownloadTefapFormsPage({
                             s.clientName
                           ))}
                       </TableCell>
-                      <TableCell component={cell}>
+                      <TableCell {...cell}>
                         {form && form.version === s.formVersion ? (
                           <Link
                             component="button"
@@ -672,13 +675,13 @@ export default function DownloadTefapFormsPage({
                         )}
                         {s.supersedesId && " (correction)"}
                       </TableCell>
-                      <TableCell component={cell}>
+                      <TableCell {...cell}>
                         {s.submittedAt.toLocaleString("en-US", { timeZone: deliveryDate.zone })}
                       </TableCell>
                       {manageArchive && (
-                        <TableCell component={cell}>{archiveLabel(statuses, s.id)}</TableCell>
+                        <TableCell {...cell}>{archiveLabel(statuses, s.id)}</TableCell>
                       )}
-                      <TableCell component={cell}>
+                      <TableCell {...cell}>
                         <IconButton
                           aria-label={`Download ZIP for ${label}`}
                           disabled={busy}
@@ -696,20 +699,28 @@ export default function DownloadTefapFormsPage({
                 return (
                   <TableCell padding="none" colSpan={widths.length}>
                     <Box
+                      role="table"
+                      aria-label={`TEFAP forms for ${group[0].clientName || "client"}`}
                       sx={{
-                        display: "grid",
-                        gridTemplateColumns: widths
-                          .map((width) => width ?? "minmax(0, 1fr)")
-                          .join(" "),
-                        alignItems: "center",
-                        "& > .MuiTableCell-root": {
+                        '& > [role="row"]': {
+                          display: "grid",
+                          gridTemplateColumns: widths
+                            .map((width) => width ?? "minmax(0, 1fr)")
+                            .join(" "),
+                          alignItems: "center",
+                        },
+                        "& .MuiTableCell-root": {
                           border: 0,
                           width: "auto",
                           overflowWrap: "anywhere",
                         },
                       }}
                     >
-                      {group.map(cells)}
+                      {group.map((submission, index) => (
+                        <Box key={submission.id} role="row">
+                          {cells(submission, index)}
+                        </Box>
+                      ))}
                     </Box>
                   </TableCell>
                 );

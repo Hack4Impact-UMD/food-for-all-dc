@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, jest } from "@jest/globals";
 import { MemoryRouter, useRoutes } from "react-router-dom";
 import { VirtuosoMockContext } from "react-virtuoso";
@@ -236,6 +236,21 @@ it("defaults to surname order using saved compound names and ignoring legacy fam
     "Zoe Brown (fam)",
     "Sample Client",
   ]);
+});
+
+it.each([
+  ["/tefap/download", 5],
+  ["/tefap/archive", 6],
+] as const)("exposes each grouped form as an accessible row on %s", async (path, columns) => {
+  open(UserType.Admin, path);
+  const table = await screen.findByRole("table", { name: "TEFAP forms for Sample Client" });
+  const rows = within(table).getAllByRole("row");
+  expect(rows).toHaveLength(2);
+  for (const row of rows) {
+    expect(within(row).getAllByRole("cell")).toHaveLength(columns);
+    expect(within(row).getByRole("checkbox")).toBeTruthy();
+    expect(within(row).getByRole("button", { name: /^Download ZIP/ })).toBeTruthy();
+  }
 });
 
 it("previews the newest correction separately from ZIP download even without Drive", async () => {
