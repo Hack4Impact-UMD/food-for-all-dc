@@ -124,6 +124,30 @@ it("restricts archive management to admins", () => {
   expect(mockStatuses).not.toHaveBeenCalled();
 });
 
+it("hides archived templates from client rows, filters and downloads until restored", async () => {
+  const retired = { ...original, formId: "old", formName: "Retired FY26" };
+  const template = { ...mockForm, id: "old", status: "archived" };
+  mockList.mockResolvedValue([
+    retired,
+    correction,
+    { ...retired, id: "three", clientId: "456", clientName: "Archived Only" },
+  ]);
+  mockListForms.mockResolvedValueOnce([mockForm, template]);
+  open(UserType.Admin);
+  fireEvent.click(await screen.findByLabelText("Select all matching submissions"));
+  expect(screen.getByText("1 selected")).toBeTruthy();
+  expect(screen.queryByText("Archived Only")).toBeNull();
+  expect(screen.queryAllByText(/Retired FY26/)).toHaveLength(0);
+  fireEvent.click(screen.getByText("Download All"));
+  await waitFor(() =>
+    expect(mockDownload).toHaveBeenCalledWith([correction], expect.any(Array), expect.any(Function))
+  );
+  mockListForms.mockResolvedValueOnce([mockForm, { ...template, status: "active" }]);
+  fireEvent.click(screen.getByText("Refresh"));
+  expect(await screen.findByText("Archived Only")).toBeTruthy();
+  expect(screen.getByRole("option", { name: "Retired FY26 v1" })).toBeTruthy();
+});
+
 it("links each client to their own profile without linking incomplete records to a new profile", async () => {
   mockList.mockResolvedValueOnce([
     original,
@@ -195,7 +219,13 @@ it("previews the newest correction separately from ZIP download even without Dri
   const links = await screen.findAllByRole("button", { name: "Older v1" });
   expect(links).toHaveLength(2);
   const client = screen.getByRole("link", { name: "Sample Client" });
-  expect(client.closest("td")?.rowSpan).toBe(2);
+  const row = client.closest("tr");
+  expect(row).not.toBeNull();
+  expect(links[0].closest("tr")).toBe(row);
+  expect(links[1].closest("tr")).toBe(row);
+  expect(row?.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
+  expect(row?.querySelectorAll('button[aria-label^="Download ZIP for"]')).toHaveLength(2);
+  expect(row?.querySelector("table")).toBeNull();
   expect(screen.queryByText("Drive settings")).toBeNull();
   expect(screen.queryByText(/Review selected/)).toBeNull();
   fireEvent.click(links[0]);
