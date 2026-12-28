@@ -91,8 +91,9 @@ year, including across field-map versions. The template expiry determines the
 year; undated templates use the Eastern federal fiscal year at submission.
 Archiving updates the existing private Drive file and removes older PDF revisions.
 If archiving fails, the previous Drive copy may remain until a successful retry.
-Deploy the `saveTefapSubmission` and archive functions together with the rules
-and frontend. Direct browser writes to submissions are disabled.
+For legacy records without a saved year, use the Eastern fiscal year when submitted.
+If several records match, only the newest is replaced; older copies are not deleted.
+An **Outdated PDF** indicates the latest save still needs to be archived.
 
 Downloads intentionally use ZIPs with individual PDFs instead of the old merged
 print PDF. Up to 300 forms go in one ZIP; larger requests split by saved ward (or Unknown
@@ -123,8 +124,10 @@ copies separately from the app.
    so the runtime can read blank PDF templates without access to other objects.
 3. With Node 22, run `npm ci` in `my-app`, then `npm ci --prefix functions-tefap`
    and `npm test --prefix functions-tefap`. The separate TypeScript Functions
-   codebase compiles the same PDF renderer as the browser. Deploy rules, both
-   Functions codebases and hosting together after testing. Live Drive calls
+   codebase compiles the same PDF renderer as the browser. Deploy both Functions
+   codebases, then Hosting, then rules and indexes. Reload older tabs because
+   the new rules require `saveTefapSubmission` instead of direct writes.
+   Use `npm run emulators` to build and start TEFAP Functions locally. Live Drive calls
    are disabled in the emulator. Grant the CI deploy account Secret Manager Viewer
    on `TEFAP_DRIVE_OAUTH_CREDENTIALS` only. CI checks secret and version metadata
    before deployment; it does not need access to the secret contents.

@@ -44,21 +44,23 @@ export async function saveSubmission(db: Firestore, uid: string, input: Input) {
     // Field-map versions share the original PDF. Undated templates follow the federal FY.
     const year = form.effectiveTo ? Number(form.effectiveTo.slice(0, 4)) : fiscalYear(now);
     const versions = await tx.get(forms.where("storagePath", "==", path));
-    const years = new Map(versions.docs.map((v) => [v.id, v.get("effectiveTo")?.slice(0, 4)]));
+    const versionIds = new Set(versions.docs.map((v) => v.id));
     const previous = await tx.get(submissions.where("clientId", "==", clientId));
     const matches = previous.docs.filter((s) => {
-      const id = s.get("formId");
-      if (!years.has(id)) return false;
-      const savedYear =
-        s.get("templateYear") || Number(years.get(id)) || fiscalYear(s.get("submittedAt").toDate());
+      if (!versionIds.has(s.get("formId"))) return false;
+      // Legacy expiry dates rolled forward and template dates can be edited after submission.
+      const savedYear = s.get("templateYear") ?? fiscalYear(s.get("submittedAt").toDate());
       return savedYear === year;
     });
-    if (matches.length > 1) {
-      throw new HttpsError(
-        "failed-precondition",
-        "Ask an admin to consolidate duplicate forms first."
+    matches.sort((a, b) => {
+      const left = a.get("submittedAt");
+      const right = b.get("submittedAt");
+      return (
+        right.seconds - left.seconds ||
+        right.nanoseconds - left.nanoseconds ||
+        b.id.localeCompare(a.id)
       );
-    }
+    });
     // Reuse legacy random IDs; concurrent first saves must target the same document.
     const key = createHash("sha256")
       .update(JSON.stringify([clientId, path, year]))
@@ -87,7 +89,7 @@ export async function saveSubmission(db: Firestore, uid: string, input: Input) {
     if (matches.length) tx.set(ref, record);
     else tx.create(ref, record);
     if (archive) {
-      if (archive.fileId) tx.set(job, { status: "unarchived", fileId: archive.fileId });
+      if (archive.fileId) tx.set(job, { status: "outdated", fileId: archive.fileId });
       else tx.delete(job);
     }
     return { id: ref.id, revision };

@@ -107,6 +107,24 @@ describe("keepLatestPerClient", () => {
 });
 
 describe("createSubmission", () => {
+  it("shows actionable save errors returned by the callable", async () => {
+    const message = "The previous save is still archiving. Try again shortly.";
+    mockSave.mockRejectedValueOnce(
+      Object.assign(new Error(message), { code: "functions/aborted" })
+    );
+    await expect(
+      tefapSubmissionService.createSubmission(
+        {
+          clientId: "c1",
+          clientName: "Jane",
+          form: { id: "f1", name: "FY26", version: 1 },
+          values: [],
+        },
+        actor
+      )
+    ).rejects.toThrow(message);
+  });
+
   it("rejects a submission with no client", async () => {
     await expect(
       tefapSubmissionService.createSubmission(

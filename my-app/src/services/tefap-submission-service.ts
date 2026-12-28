@@ -118,8 +118,24 @@ class TefapSubmissionService {
         "saveTefapSubmission"
       );
       const { data } = await save(record);
-      return mapSubmission(data.id, { ...record, revision: data.revision, submittedAt: new Date() });
+      return mapSubmission(data.id, {
+        ...record,
+        revision: data.revision,
+        submittedAt: new Date(),
+      });
     } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        [
+          "functions/aborted",
+          "functions/failed-precondition",
+          "functions/invalid-argument",
+          "functions/permission-denied",
+        ].includes(String(error.code))
+      ) {
+        throw formatServiceError(error, error.message);
+      }
       throw formatServiceError(error, "Failed to save the TEFAP form.");
     }
   }

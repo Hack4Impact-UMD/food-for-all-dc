@@ -27,6 +27,7 @@ const savedCaseWorker = {
 const savedProfile = {
   uid: "client-1",
   tefapSubmissionId: "previous-certification",
+  tefapCertDate: "2026-09-30",
   firstName: "Test",
   lastName: "Client",
   address: "100 Main Street NW",
@@ -481,6 +482,8 @@ describe("Profile address autocomplete lifecycle", () => {
     await waitFor(() => expect(mockSetDoc).toHaveBeenCalled());
     for (const [, payload] of mockSetDoc.mock.calls) {
       expect(payload).not.toHaveProperty("tefapSubmissionId");
+      expect(payload).not.toHaveProperty("tefapCertDate");
+      expect(payload).not.toHaveProperty("tefapCert");
     }
     expect(mockSetDoc).toHaveBeenCalledWith(
       expect.anything(),

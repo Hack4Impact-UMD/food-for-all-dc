@@ -29,6 +29,7 @@ const mockArchive = jest.fn<Promise<void>, [TefapSubmission, boolean]>();
 const mockPreview = jest.fn();
 const mockDownload = jest.fn();
 const mockListForms = jest.fn<Promise<unknown[]>, []>();
+const mockTemplate = jest.fn<Promise<Uint8Array>, []>();
 const mockForm = {
   id: "a",
   version: 1,
@@ -42,7 +43,7 @@ jest.mock("../../../services/tefap-submission-service", () => ({
 jest.mock("../../../services/tefap-form-service", () => ({
   tefapFormService: {
     listForms: () => mockListForms(),
-    getTemplateBytes: async () => new Uint8Array(),
+    getTemplateBytes: () => mockTemplate(),
   },
 }));
 jest.mock("../../../utils/tefapPdf", () => ({
@@ -90,6 +91,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockList.mockResolvedValue([original, correction]);
   mockListForms.mockResolvedValue([mockForm]);
+  mockTemplate.mockResolvedValue(new Uint8Array());
   mockStatuses.mockResolvedValue({});
   mockDownload.mockReturnValue(
     Promise.resolve({ requested: 2, exported: 2, failures: [], warnings: [], retryParts: [] })
@@ -245,6 +247,30 @@ it("does not match a client ID in the name filter", async () => {
   await screen.findByText("Download All");
   fireEvent.change(screen.getByLabelText("Client Name"), { target: { value: "123" } });
   expect(await screen.findByText("No matching submissions.")).toBeTruthy();
+});
+
+it("identifies unreadable templates without blocking other forms or hiding an outdated PDF", async () => {
+  mockListForms.mockResolvedValueOnce([
+    {
+      ...mockForm,
+      name: "Unreadable",
+      fields: [{ key: "size", type: "checkbox", placement: { kind: "acroform" } }],
+    },
+    { ...mockForm, id: "b" },
+  ]);
+  mockTemplate.mockRejectedValueOnce(new Error("offline"));
+  mockList.mockResolvedValueOnce([
+    { ...original, formName: "Unreadable" },
+    { ...correction, formId: "b" },
+  ]);
+  mockStatuses.mockResolvedValueOnce({ two: "outdated" });
+  open(UserType.Admin, "/tefap/archive");
+  await screen.findByText("Outdated PDF");
+  fireEvent.click(screen.getByLabelText("Select all matching submissions"));
+  fireEvent.click(screen.getByText("Review selected for archive"));
+  expect(await screen.findByText("Unavailable template: 1")).toBeTruthy();
+  expect(screen.getByText(/Unreadable.*offline/)).toBeTruthy();
+  expect(screen.getByText("Approve and archive 1")).toBeTruthy();
 });
 
 it("recognizes a saved radio option on a legacy checkbox during admin review", async () => {

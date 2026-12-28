@@ -1,10 +1,49 @@
 import { HttpsError } from "firebase-functions/v2/https";
+import { Firestore, Timestamp } from "firebase-admin/firestore";
 import type { TefapForm, TefapSubmission } from "../src/types/tefap-types";
 import { reconcileFieldsWithInspection, validateRequired } from "../src/utils/tefapFields";
 import { fillPdf, inspectPdf } from "../src/utils/tefapPdf";
 
 export const localOrigin = "http://localhost:3000";
-export const hostedOrigins = ["https://app.foodforalldc.org", "https://food-for-all-dc-ffa.web.app"];
+export const hostedOrigins = [
+  "https://app.foodforalldc.org",
+  "https://food-for-all-dc-ffa.web.app",
+];
+
+export async function checkArchiveAttempt(
+  db: Firestore,
+  id: string,
+  startedAt: Timestamp,
+  revision: string | undefined,
+  action: "check" | "confirm" | "fail",
+  uploadStarted: boolean
+) {
+  const job = db.collection("tefapArchives").doc(id);
+  const valid = await db.runTransaction(async (tx) => {
+    const [current, submission] = await tx.getAll(job, db.collection("tefapSubmissions").doc(id));
+    const sameRevision = submission.exists && submission.get("revision") === revision;
+    if (
+      !sameRevision ||
+      current.get("status") !== "pending" ||
+      !startedAt.isEqual(current.get("startedAt"))
+    ) {
+      // A superseded PATCH may have landed after a newer upload. Never report that copy as current.
+      if (uploadStarted && !sameRevision && current.exists) {
+        tx.update(job, { status: "outdated" });
+      }
+      return false;
+    }
+    if (action === "confirm") tx.update(job, { status: "archived", archivedAt: Timestamp.now() });
+    if (action === "fail") tx.update(job, { status: "failed", failedAt: Timestamp.now() });
+    return true;
+  });
+  if (!valid && action !== "fail") {
+    throw new HttpsError(
+      "aborted",
+      "Archive attempt superseded. Refresh and retry the latest form."
+    );
+  }
+}
 
 export function archiveRequiresAdmin(origin: string | undefined, reviewed: boolean) {
   if (origin === localOrigin) return true;

@@ -34,6 +34,7 @@ const adminApp = backend("firebase-admin/app").initializeApp({ projectId });
 const { getFirestore: adminFirestore, Timestamp } = backend("firebase-admin/firestore");
 const server = adminFirestore(adminApp);
 const { saveSubmission } = backend("./dist/functions-tefap/submission");
+const { checkArchiveAttempt } = backend("./dist/functions-tefap/archive");
 const id = randomUUID();
 const apps = [];
 const form = `tefapForms/${id}`;
@@ -117,7 +118,12 @@ try {
   await admin.upload(orphan);
   await admin.deleteFile(orphan);
 
-  await server.doc(submission).set({ ...record(intake), submittedAt: Timestamp.now() });
+  const legacy = {
+    ...record(intake),
+    submittedAt: Timestamp.fromDate(new Date("2026-10-01T03:59:59Z")),
+    certExpiresOn: "2027-09-30",
+  };
+  await server.doc(submission).set(legacy);
   for (const actor of [admin, manager, intake, compact]) {
     await actor.download();
     await actor.read(form);
@@ -146,6 +152,7 @@ try {
   });
   await denied(intake.edit(`client-profile2/${id}`, { tefapSubmissionId: "missing" }));
   const next = { ...record(manager), formId: `${id}-new`, certExpiresOn: "2027-09-30" };
+  await admin.edit(form, { effectiveTo: next.certExpiresOn });
   await admin.write(`${form}-new`, {
     ...(await admin.read(form)).data(),
     version: 2,
@@ -153,6 +160,8 @@ try {
   });
   const saved = await saveSubmission(server, manager.uid, { ...next, formVersion: 2 });
   assert.notEqual(saved.id, id);
+  assert.equal((await server.doc(submission).get()).get("submittedBy.uid"), intake.uid);
+  await admin.edit(form, { effectiveTo: "2026-09-30" });
   await manager.edit(`client-profile2/${id}`, { tefapSubmissionId: saved.id });
   await denied(manager.edit(`client-profile2/${id}`, { tefapSubmissionId: id }));
   await manager.edit(`client-profile2/${id}`, { phone: "2025550100" });
@@ -166,19 +175,44 @@ try {
     formVersion: 2,
     values: [{ field: "size", value: "4" }],
   };
+  const duplicate = server.doc(`tefapSubmissions/0-${id}`);
+  await duplicate.set({ ...legacy, submittedAt: Timestamp.fromDate(new Date("2026-09-01")) });
   const updated = await saveSubmission(server, manager.uid, corrected);
   assert.equal(updated.id, id);
+  assert.deepEqual((await duplicate.get()).get("values"), legacy.values);
   assert.deepEqual((await manager.read(submission)).get("values"), corrected.values);
-  assert.deepEqual((await job.get()).data(), { status: "unarchived", fileId: "reserved" });
+  assert.deepEqual((await job.get()).data(), { status: "outdated", fileId: "reserved" });
   const repeated = await saveSubmission(server, manager.uid, corrected);
   assert.equal(repeated.id, id);
   assert.notEqual(repeated.revision, updated.revision);
   assert.equal(
     (await server.collection("tefapSubmissions").where("clientId", "==", id).get()).size,
-    2
+    3
   );
   await job.update({ status: "pending", startedAt: Timestamp.now() });
   await assert.rejects(saveSubmission(server, manager.uid, corrected), /still archiving/);
+  const stalled = Timestamp.fromMillis(Date.now() - 200000);
+  await job.update({ startedAt: stalled });
+  await checkArchiveAttempt(server, id, stalled, repeated.revision, "check", false);
+  const current = await saveSubmission(server, manager.uid, corrected);
+  const started = Timestamp.now();
+  await job.update({ status: "pending", startedAt: started });
+  await assert.rejects(
+    checkArchiveAttempt(server, id, stalled, current.revision, "check", false),
+    /superseded/
+  );
+  await assert.rejects(
+    checkArchiveAttempt(server, id, started, repeated.revision, "check", false),
+    /superseded/
+  );
+  await checkArchiveAttempt(server, id, started, current.revision, "confirm", true);
+  await checkArchiveAttempt(server, id, stalled, repeated.revision, "fail", false);
+  assert.equal((await job.get()).get("status"), "archived");
+  await assert.rejects(
+    checkArchiveAttempt(server, id, stalled, repeated.revision, "confirm", true),
+    /superseded/
+  );
+  assert.equal((await job.get()).get("status"), "outdated");
   await admin.edit(`${form}-new`, { effectiveTo: "2028-09-30" });
   const renewal = await saveSubmission(server, manager.uid, {
     ...next,

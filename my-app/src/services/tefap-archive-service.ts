@@ -2,7 +2,7 @@ import { httpsCallable } from "firebase/functions";
 import { functions } from "../auth/firebaseConfig";
 import type { TefapSubmission } from "../types/tefap-types";
 
-type ArchiveStatuses = Record<string, "pending" | "archived" | "failed">;
+type ArchiveStatuses = Record<string, "pending" | "archived" | "failed" | "outdated">;
 
 export async function getArchiveStatuses(): Promise<ArchiveStatuses> {
   return (await httpsCallable<void, ArchiveStatuses>(functions, "tefapArchiveStatuses")()).data;
@@ -18,9 +18,12 @@ export async function archiveSubmission(
       !process.env.REACT_APP_GOOGLE_PICKER_API_KEY?.trim() ||
       !process.env.REACT_APP_GOOGLE_CLOUD_PROJECT_NUMBER?.trim())
   ) {
-    throw Object.assign(new Error("Local Drive uploads require the three Drive browser settings."), {
-      code: "functions/failed-precondition",
-    });
+    throw Object.assign(
+      new Error("Local Drive uploads require the three Drive browser settings."),
+      {
+        code: "functions/failed-precondition",
+      }
+    );
   }
   await httpsCallable(functions, "archiveTefapSubmission", { timeout: 190000 })({
     submissionId: submission.id,

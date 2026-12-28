@@ -119,7 +119,8 @@ emulators for anything that writes data, so development never touches live clien
 records.
 
 ```bash
-# Terminal 1 - Auth, Firestore, and Storage on localhost (UI at :4000)
+# Terminal 1 - Auth, Firestore, Storage and TEFAP Functions (UI at :4000)
+npm ci --prefix functions-tefap
 npm run emulators
 
 # Terminal 2 - create an Admin login and sample clients (emulators start empty)
@@ -137,7 +138,7 @@ unchanged and still points at production.
 Emulator data is discarded on shutdown. To keep it between runs:
 
 ```bash
-firebase emulators:start --only auth,firestore,storage \
+npm run emulators -- \
   --import ./.emulator-data --export-on-exit
 ```
 
@@ -159,7 +160,9 @@ lookup that decides who counts as an admin. Run it before merging a rules change
 
 `my-app/firestore.rules`, `my-app/storage.rules` and `my-app/firestore.indexes.json` are deployed by the
 `deploy` job in `.github/workflows/firebase-cicd.yml` on every merge to `main`,
-before Hosting and Functions go out. Nothing else needs to be run by hand.
+after Functions and then Hosting succeed. This keeps direct TEFAP saves available
+until the new client can use the save callable. Reload tabs opened before the
+deployment to pick up that client.
 
 Because that deploy replaces the bucket's rules wholesale, `storage.rules` has to
 stay a **complete** set for the bucket, not just the paths a given feature adds.

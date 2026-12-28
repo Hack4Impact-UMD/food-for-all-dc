@@ -134,6 +134,48 @@ test("re-saving replaces the private PDF and retries revision cleanup without an
   assert.equal(attempts, 2);
 });
 
+test("an attempt superseded during Drive lookup cannot upload", async () => {
+  const calls: string[] = [];
+  await assert.rejects(
+    uploadOnce(
+      async (path) => {
+        calls.push(path);
+        return new Response(null, { status: 404 });
+      },
+      "folder",
+      "reserved",
+      "s",
+      "form.pdf",
+      new Uint8Array([1]),
+      "old",
+      async () => {
+        throw new Error("superseded");
+      }
+    ),
+    /superseded/
+  );
+  assert.equal(calls.length, 1);
+});
+
+test("Drive throttling and service failures are retryable, unlike permission errors", async () => {
+  for (const status of [429, 500, 503, 403]) {
+    await assert.rejects(
+      uploadOnce(
+        async () => new Response(null, { status }),
+        "folder",
+        "id",
+        "s",
+        "form.pdf",
+        new Uint8Array([1])
+      ),
+      {
+        code: status === 403 ? "failed-precondition" : "unavailable",
+        details: { httpStatus: status },
+      }
+    );
+  }
+});
+
 test("reject a shared, trashed, non-owned or read-only folder", () => {
   const folder = {
     name: "TEFAP Forms",

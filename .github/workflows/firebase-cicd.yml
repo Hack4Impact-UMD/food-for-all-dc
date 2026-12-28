@@ -228,10 +228,6 @@ jobs:
       - name: Apply Storage bucket CORS
         run: gcloud storage buckets update gs://food-for-all-dc-ffa.firebasestorage.app --cors-file=storage-cors.json --project=food-for-all-dc-ffa
 
-      # Index builds finish asynchronously.
-      - name: Deploy Firestore rules, indexes, and Storage rules
-        run: firebase deploy --project "$FIREBASE_PROJECT_ID" --only "firestore:rules,firestore:indexes,storage" --non-interactive
-
       - name: Deploy Functions
         run: firebase deploy --project "$FIREBASE_PROJECT_ID" --only functions --non-interactive
 
@@ -246,3 +242,7 @@ jobs:
 
       - name: Deploy Hosting
         run: firebase deploy --project "$FIREBASE_PROJECT_ID" --only hosting --non-interactive
+
+      # Publish the callable and its client before disabling legacy direct saves.
+      - name: Deploy Firestore rules, indexes, and Storage rules
+        run: firebase deploy --project "$FIREBASE_PROJECT_ID" --only "firestore:rules,firestore:indexes,storage" --non-interactive

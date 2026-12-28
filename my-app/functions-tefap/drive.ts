@@ -15,10 +15,18 @@ export function isRefreshVersion(name: unknown): name is string {
 const scope = "https://www.googleapis.com/auth/drive.file";
 type Request = (path: string, options?: RequestInit) => Promise<Response>;
 
-function driveError() {
+function driveError(httpStatus?: number) {
+  if (httpStatus === 429 || (httpStatus && httpStatus >= 500)) {
+    return new HttpsError(
+      "unavailable",
+      "Google Drive is temporarily unavailable. Retry shortly.",
+      { httpStatus }
+    );
+  }
   return new HttpsError(
     "failed-precondition",
-    "Drive verification failed. Check the private folder and reconnect as its owner."
+    "Drive verification failed. Check the private folder and reconnect as its owner.",
+    httpStatus ? { httpStatus } : undefined
   );
 }
 
@@ -38,7 +46,7 @@ export async function authorize(
     body: params,
     signal: AbortSignal.timeout(15000),
   });
-  if (!result.ok) throw driveError();
+  if (!result.ok) throw driveError(result.status);
   const token = await result.json();
   if (!token.access_token || !token.scope?.split(" ").includes(scope)) throw driveError();
   const request: Request = (path, options) =>
@@ -84,13 +92,13 @@ export async function verifyFolder(request: Request) {
   const result = await request(
     `drive/v3/files/${folderId}?fields=name,mimeType,ownedByMe,shared,trashed,permissions(type,role),capabilities(canAddChildren)`
   );
-  if (!result.ok) throw driveError();
+  if (!result.ok) throw driveError(result.status);
   checkFolder(await result.json());
 }
 
 export async function generateId(request: Request): Promise<string> {
   const result = await request("drive/v3/files/generateIds?count=1&space=drive");
-  if (!result.ok) throw driveError();
+  if (!result.ok) throw driveError(result.status);
   const id = (await result.json()).ids?.[0];
   if (!id) throw driveError();
   return id;
@@ -118,12 +126,13 @@ export async function uploadOnce(
   submissionId: string,
   name: string,
   bytes: Uint8Array,
-  revision?: string
+  revision?: string,
+  beforeWrite?: (method: "POST" | "PATCH" | "DELETE") => Promise<void>
 ) {
   const fields = "parents,appProperties,trashed,shared,ownedByMe,mimeType,headRevisionId";
   const path = `drive/v3/files/${id}?fields=${fields}`;
   const readFile = async (response: Response) => {
-    if (!response.ok) throw driveError();
+    if (!response.ok) throw driveError(response.status);
     const file = await response.json();
     if (
       !file.ownedByMe ||
@@ -147,10 +156,12 @@ export async function uploadOnce(
       mimeType: "application/pdf",
       appProperties: { submissionId, revision },
     };
+    const method = file ? "PATCH" : "POST";
+    await beforeWrite?.(method);
     const response = await request(
       `upload/drive/v3/files${file ? `/${id}` : ""}?uploadType=multipart&fields=${fields}`,
       {
-        method: file ? "PATCH" : "POST",
+        method,
         headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
         body: Buffer.concat([
           Buffer.from(
@@ -171,7 +182,7 @@ export async function uploadOnce(
   const obsolete: string[] = [];
   do {
     const response = await request(`${revisions}?fields=nextPageToken,revisions(id)${token}`);
-    if (!response.ok) throw driveError();
+    if (!response.ok) throw driveError(response.status);
     const page = await response.json();
     for (const entry of page.revisions) {
       if (entry.id !== file.headRevisionId) obsolete.push(entry.id);
@@ -179,8 +190,9 @@ export async function uploadOnce(
     token = page.nextPageToken ? `&pageToken=${encodeURIComponent(page.nextPageToken)}` : "";
   } while (token);
   for (const old of obsolete) {
+    await beforeWrite?.("DELETE");
     const removed = await request(`${revisions}/${encodeURIComponent(old)}`, { method: "DELETE" });
-    if (!removed.ok && removed.status !== 404) throw driveError();
+    if (!removed.ok && removed.status !== 404) throw driveError(removed.status);
   }
 }
 
@@ -198,5 +210,5 @@ export async function testFolder(request: Request) {
     await doc.save()
   );
   const result = await request(`drive/v3/files/${id}`, { method: "DELETE" });
-  if (!result.ok) throw driveError();
+  if (!result.ok) throw driveError(result.status);
 }

@@ -8,6 +8,7 @@ import { CallableRequest, HttpsError, onCall } from "firebase-functions/v2/https
 import { saveSubmission } from "./submission";
 import {
   archiveRequiresAdmin,
+  checkArchiveAttempt,
   hostedOrigins,
   localOrigin,
   renderSubmission,
@@ -66,9 +67,10 @@ export const tefapArchiveStatuses = onCall(options, async (req) => {
   await requireStaff(req);
   const snapshots = await archives.select("status").get();
   return Object.fromEntries(
-    snapshots.docs
-      .filter((doc) => doc.get("status") !== "unarchived")
-      .map((doc) => [doc.id, doc.get("status")])
+    snapshots.docs.map((doc) => [
+      doc.id,
+      doc.get("status") === "unarchived" ? "outdated" : doc.get("status"),
+    ])
   );
 });
 
@@ -223,7 +225,10 @@ export const archiveTefapSubmission = onCall(driveOptions, async (req) => {
     if (previous?.status === "pending" && Date.now() - previous.startedAt.toMillis() < 190000) {
       throw new HttpsError("aborted", "Archiving is already in progress. Check again shortly.");
     }
-    if (!reviewed && (!previous || previous.status === "unarchived")) {
+    if (
+      !reviewed &&
+      (!previous || previous.status === "unarchived" || previous.status === "outdated")
+    ) {
       const profile = await tx.get(db.collection("client-profile2").doc(record.clientId));
       if (
         record.submittedBy?.uid !== uid ||
@@ -243,6 +248,9 @@ export const archiveTefapSubmission = onCall(driveOptions, async (req) => {
   });
   if (status?.status === "archived") return { status: "archived" };
   let stage = "Drive authorization";
+  let uploadStarted = false;
+  const guard = (action: "check" | "confirm" | "fail") =>
+    checkArchiveAttempt(db, id, startedAt, record.revision, action, uploadStarted);
   try {
     const request = await authorizedDrive();
     stage = "template lookup";
@@ -268,7 +276,11 @@ export const archiveTefapSubmission = onCall(driveOptions, async (req) => {
     if (!fileId) {
       const candidate = await generateId(request);
       fileId = await db.runTransaction(async (tx) => {
-        const current = (await tx.get(job)).get("fileId");
+        const attempt = await tx.get(job);
+        if (attempt.get("status") !== "pending" || !startedAt.isEqual(attempt.get("startedAt"))) {
+          throw new HttpsError("aborted", "Archive attempt superseded.");
+        }
+        const current = attempt.get("fileId");
         if (current) return current;
         tx.update(job, { fileId: candidate });
         return candidate;
@@ -280,9 +292,21 @@ export const archiveTefapSubmission = onCall(driveOptions, async (req) => {
       record.submittedAt.toDate(),
       record.formVersion
     );
-    await uploadOnce(request, folderId, fileId, id, name, bytes, record.revision);
+    await uploadOnce(
+      request,
+      folderId,
+      fileId,
+      id,
+      name,
+      bytes,
+      record.revision,
+      async (method) => {
+        await guard("check");
+        if (method !== "DELETE") uploadStarted = true;
+      }
+    );
     stage = "archive confirmation";
-    await job.update({ status: "archived", archivedAt: Timestamp.now() });
+    await guard("confirm");
     return { status: "archived" };
   } catch (error) {
     // Do not log Drive responses, form answers, or client filenames.
@@ -290,13 +314,15 @@ export const archiveTefapSubmission = onCall(driveOptions, async (req) => {
       stage,
       type: error instanceof Error ? error.name : "unknown",
       code: error && typeof error === "object" && "code" in error ? error.code : undefined,
+      httpStatus:
+        error instanceof HttpsError &&
+        error.details &&
+        typeof error.details === "object" &&
+        "httpStatus" in error.details
+          ? error.details.httpStatus
+          : undefined,
     });
-    await db.runTransaction(async (tx) => {
-      const current = await tx.get(job);
-      if (current.get("status") === "pending" && startedAt.isEqual(current.get("startedAt"))) {
-        tx.update(job, { status: "failed", failedAt: Timestamp.now() });
-      }
-    });
+    await guard("fail");
     if (error instanceof HttpsError) throw error;
     throw new HttpsError(
       "unavailable",

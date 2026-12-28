@@ -46,8 +46,10 @@ type Statuses = Awaited<ReturnType<typeof getArchiveStatuses>>;
 type DownloadResult = Awaited<ReturnType<typeof downloadCompletedForms>>;
 type SortColumn = "Selection" | "Client" | "Form" | "Submitted" | "Archive";
 const collator = new Intl.Collator("en-US", { numeric: true, sensitivity: "base" });
-const archiveLabel = (statuses: Statuses | null | undefined, id: string) =>
-  statuses ? (statuses[id] ?? "Not archived") : statuses === null ? "Unknown" : "Loading…";
+const archiveLabel = (statuses: Statuses | null | undefined, id: string) => {
+  if (!statuses) return statuses === null ? "Unknown" : "Loading…";
+  return statuses[id] === "outdated" ? "Outdated PDF" : (statuses[id] ?? "Not archived");
+};
 const tableSx = { tableLayout: "fixed", borderCollapse: "separate", minWidth: 760 };
 
 function Columns({ archive }: { archive: boolean }) {
@@ -154,12 +156,14 @@ function reviewReason(s: TefapSubmission, form: TefapForm | undefined, statuses:
 function ArchiveReview({
   selected,
   forms,
+  errors,
   statuses,
   onClose,
   onApprove,
 }: {
   selected: TefapSubmission[];
   forms: TefapForm[];
+  errors: string[];
   statuses: Statuses;
   onClose: () => void;
   onApprove: (ready: TefapSubmission[]) => void;
@@ -178,6 +182,11 @@ function ArchiveReview({
           Drive. Saved answers cannot confirm a profile update or a signature added offline. Pending
           and failed archives will be retried. All other flagged rows will be skipped.
         </Alert>
+        {errors.map((message, index) => (
+          <Alert key={index} severity="error">
+            {message}
+          </Alert>
+        ))}
         {[
           "Ready",
           "Already archived",
@@ -201,7 +210,7 @@ function ArchiveReview({
                 </TableCell>
                 <TableCell>
                   {reason}
-                  {reason === "Ready" && statuses[s.id] && ` (${statuses[s.id]})`}
+                  {reason === "Ready" && statuses[s.id] && ` (${archiveLabel(statuses, s.id)})`}
                 </TableCell>
               </TableRow>
             ))}
@@ -238,7 +247,7 @@ export default function DownloadTefapFormsPage({
     direction: "asc",
   });
   const [selection, setSelection] = useState(new Set<string>());
-  const [review, setReview] = useState<TefapForm[]>();
+  const [review, setReview] = useState<{ forms: TefapForm[]; errors: string[] }>();
   const [summary, setSummary] = useState("");
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
@@ -384,23 +393,24 @@ export default function DownloadTefapFormsPage({
         selected.filter((s) => statuses?.[s.id] !== "archived").map((s) => s.formId)
       );
       const templates = [];
+      const errors: string[] = [];
       for (const form of forms) {
         if (!ids.has(form.id)) continue;
-        if (
-          form.storagePath &&
-          form.fields.some((f) => f.type === "checkbox" && f.placement.kind === "acroform")
-        ) {
+        if (!form.storagePath) continue;
+        try {
           const { inspectPdf } = await import("../../utils/tefapPdf");
           const inspection = await inspectPdf(await tefapFormService.getTemplateBytes(form));
           templates.push({
             ...form,
             fields: reconcileFieldsWithInspection(form.fields, inspection),
           });
-        } else {
-          templates.push(form);
+        } catch (error) {
+          errors.push(
+            `${form.name} v${form.version}: ${error instanceof Error ? error.message : "Unable to inspect PDF."}`
+          );
         }
       }
-      setReview(templates);
+      setReview({ forms: templates, errors });
     });
 
   const archive = (ready: TefapSubmission[]) => {
@@ -521,7 +531,8 @@ export default function DownloadTefapFormsPage({
           {manageArchive && review && statuses && (
             <ArchiveReview
               selected={selected}
-              forms={review}
+              forms={review.forms}
+              errors={review.errors}
               statuses={statuses}
               onClose={() => setReview(undefined)}
               onApprove={archive}
