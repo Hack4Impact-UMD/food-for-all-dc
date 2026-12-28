@@ -1,7 +1,7 @@
 // Type definitions for TEFAP form templates, field mappings, and submissions.
 //
 // A TEFAP template is an unfilled PDF stored in Firebase Storage plus a field
-// map describing how to fill it. We never store filled PDFs - a submission
+// map describing how to fill it. Independently of the Drive archive, a submission
 // records only the answers, and the filled document is regenerated on demand
 // from (template bytes + field map + answers).
 
@@ -126,12 +126,16 @@ export interface TefapFieldValue {
   value: string | boolean;
 }
 
-/** An append-only record of one client completing one template. */
+/** The current saved answers for one client's annual template. */
 export interface TefapSubmission {
   id: string;
+  revision?: string;
   clientId: string;
   /** Denormalized so the admin list and ZIP filenames avoid an N+1 read. */
   clientName: string;
+  clientLastName?: string;
+  /** Ward at submission time; older records may not include it. */
+  ward?: string;
   formId: string;
   formName: string;
   formVersion: number;

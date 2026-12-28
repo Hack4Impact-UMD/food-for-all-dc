@@ -25,6 +25,7 @@ import AssessmentIcon from "@mui/icons-material/Assessment";
 import DescriptionIcon from "@mui/icons-material/Description";
 import TravelExploreIcon from "@mui/icons-material/TravelExplore";
 import CloudUploadIcon from "@mui/icons-material/CloudUpload";
+import DownloadIcon from "@mui/icons-material/Download";
 import Tab from "./NavBar/Tab";
 import logo from "../../assets/ffa-banner-logo.webp";
 import { Typography, useMediaQuery, MenuItem, Select } from "@mui/material";
@@ -144,6 +145,12 @@ export default function BasePage() {
     } else if (currentPath === "/clients/query") {
       setPageTitle("Ad-Hoc Query Tool");
       setTab("Ad-Hoc Query Tool");
+    } else if (currentPath === "/tefap/download") {
+      setPageTitle("Download TEFAP Forms");
+      setTab("Download TEFAP Forms");
+    } else if (currentPath === "/tefap/archive") {
+      setPageTitle("TEFAP Archive Settings");
+      setTab("Upload TEFAP Forms");
     } else if (currentPath === "/tefap") {
       setPageTitle("TEFAP Forms");
       setTab("Upload TEFAP Forms");
@@ -191,6 +198,11 @@ export default function BasePage() {
     }
 
     items.push({ text: "Reports", icon: <AssessmentIcon />, link: "/reports/summary" });
+    items.push({
+      text: "Download TEFAP Forms",
+      icon: <DownloadIcon />,
+      link: "/tefap/download",
+    });
 
     if (userRole === UserType.Admin) {
       items.push({

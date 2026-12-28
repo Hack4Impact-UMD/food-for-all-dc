@@ -119,7 +119,8 @@ emulators for anything that writes data, so development never touches live clien
 records.
 
 ```bash
-# Terminal 1 - Auth, Firestore, and Storage on localhost (UI at :4000)
+# Terminal 1 - Auth, Firestore, Storage and TEFAP Functions (UI at :4000)
+npm ci --prefix functions-tefap
 npm run emulators
 
 # Terminal 2 - create an Admin login and sample clients (emulators start empty)
@@ -137,36 +138,37 @@ unchanged and still points at production.
 Emulator data is discarded on shutdown. To keep it between runs:
 
 ```bash
-firebase emulators:start --only auth,firestore,storage \
+npm run emulators -- \
   --import ./.emulator-data --export-on-exit
 ```
 
 ### Security rules
 
 Rules are the one thing the jest suite cannot cover, and they fail silently in the
-worst direction. With the emulators running and seeded:
+worst direction. With Java 21 and the Firebase CLI installed, run from `my-app`:
 
 ```bash
-npm run check:rules
+npm ci --prefix functions-tefap
+npm run build --prefix functions-tefap
+firebase emulators:exec --project demo-tefap-rules --only firestore,storage "npm run check:rules"
 ```
 
-This checks `storage.rules` end to end, including the cross-service Firestore
+CI runs the same checks with synthetic records for both rulesets, including the cross-service Firestore
 lookup that decides who counts as an admin. Run it before merging a rules change.
 
 ### Deploying rules and indexes
 
-`my-app/storage.rules` and `my-app/firestore.indexes.json` are deployed by the
+`my-app/firestore.rules`, `my-app/storage.rules` and `my-app/firestore.indexes.json` are deployed by the
 `deploy` job in `.github/workflows/firebase-cicd.yml` on every merge to `main`,
-before Hosting and Functions go out. Nothing else needs to be run by hand.
+after Functions and then Hosting succeed. This keeps direct TEFAP saves available
+until the new client can use the save callable. Reload tabs opened before the
+deployment to pick up that client.
 
 Because that deploy replaces the bucket's rules wholesale, `storage.rules` has to
 stay a **complete** set for the bucket, not just the paths a given feature adds.
 For the same reason, do not run a bare `firebase deploy` locally - it would push
 your working copy of the rules to production. Deploy a single target instead, for
 example `firebase deploy --only hosting`.
-
-Firestore **rules** are still managed in the Firebase console and are not in this
-repo; `firebase.json` intentionally declares only `firestore.indexes`.
 
 ## Common Workflows
 

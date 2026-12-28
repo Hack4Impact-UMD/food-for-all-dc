@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { TefapSubmission } from "../types/tefap-types";
 
-const mockAddDoc = jest.fn<any, any>();
+const mockSave = jest.fn<
+  Promise<{ data: { id: string; revision: string } }>,
+  [Record<string, unknown>]
+>();
 const mockGetDocs = jest.fn<any, any>();
 const mockWhere = jest.fn((...args: unknown[]) => ({ mocked: "where", args }));
 const mockOrderBy = jest.fn((...args: unknown[]) => ({ mocked: "orderBy", args }));
 
-jest.mock("../auth/firebaseConfig", () => ({ db: {} }));
+jest.mock("../auth/firebaseConfig", () => ({ db: {}, functions: {} }));
+jest.mock("firebase/functions", () => ({ httpsCallable: () => mockSave }));
 
 jest.mock("../config/dataSources", () => ({
   __esModule: true,
@@ -18,12 +22,10 @@ jest.mock("../config/dataSources", () => ({
 
 jest.mock("firebase/firestore", () => ({
   collection: (..._args: unknown[]) => ({ mocked: "collection" }),
-  addDoc: (...args: unknown[]) => mockAddDoc(...args),
   getDocs: (...args: unknown[]) => mockGetDocs(...args),
   query: (...args: unknown[]) => ({ mocked: "query", args }),
   where: (...args: unknown[]) => mockWhere(...args),
   orderBy: (...args: unknown[]) => mockOrderBy(...args),
-  serverTimestamp: () => ({ mocked: "serverTimestamp" }),
   Timestamp: class MockTimestamp {
     static fromDate(date: Date) {
       return { mocked: "timestamp", date };
@@ -34,6 +36,7 @@ jest.mock("firebase/firestore", () => ({
 import {
   defaultCertExpiry,
   keepLatestPerClient,
+  listAllSubmissions,
   tefapSubmissionService,
 } from "./tefap-submission-service";
 
@@ -104,6 +107,24 @@ describe("keepLatestPerClient", () => {
 });
 
 describe("createSubmission", () => {
+  it("shows actionable save errors returned by the callable", async () => {
+    const message = "The previous save is still archiving. Try again shortly.";
+    mockSave.mockRejectedValueOnce(
+      Object.assign(new Error(message), { code: "functions/aborted" })
+    );
+    await expect(
+      tefapSubmissionService.createSubmission(
+        {
+          clientId: "c1",
+          clientName: "Jane",
+          form: { id: "f1", name: "FY26", version: 1 },
+          values: [],
+        },
+        actor
+      )
+    ).rejects.toThrow(message);
+  });
+
   it("rejects a submission with no client", async () => {
     await expect(
       tefapSubmissionService.createSubmission(
@@ -123,12 +144,14 @@ describe("createSubmission", () => {
   });
 
   it("denormalizes the form and client onto the record", async () => {
-    mockAddDoc.mockResolvedValue({ id: "s99" });
+    mockSave.mockResolvedValue({ data: { id: "s99", revision: "latest" } });
 
     const created = await tefapSubmissionService.createSubmission(
       {
         clientId: "c1",
         clientName: "Jane Doe",
+        clientLastName: "Doe",
+        ward: " 4 ",
         form: { id: "f1", name: "FY26 Income Certification", version: 2 },
         values: [{ field: "name", value: "Jane Doe" }],
         certExpiresOn: "2027-01-01",
@@ -136,44 +159,37 @@ describe("createSubmission", () => {
       actor
     );
 
-    const written = mockAddDoc.mock.calls[0][1] as Record<string, unknown>;
+    const written = mockSave.mock.calls[0][0];
     expect(written.formName).toBe("FY26 Income Certification");
     expect(written.formVersion).toBe(2);
     expect(written.clientName).toBe("Jane Doe");
+    expect(written.clientLastName).toBe("Doe");
+    expect(created.clientLastName).toBe("Doe");
+    expect(written.ward).toBe("4");
+    expect(created.ward).toBe("4");
     expect(written.submittedBy).toEqual(actor);
     expect(created.id).toBe("s99");
-  });
-
-  it("omits supersedesId unless the submission corrects another", async () => {
-    mockAddDoc.mockResolvedValue({ id: "s1" });
-
-    await tefapSubmissionService.createSubmission(
-      { clientId: "c1", clientName: "Jane", form: { id: "f1", name: "F", version: 1 }, values: [] },
-      actor
-    );
-
-    expect(mockAddDoc.mock.calls[0][1]).not.toHaveProperty("supersedesId");
-  });
-
-  it("records supersedesId when correcting an earlier submission", async () => {
-    mockAddDoc.mockResolvedValue({ id: "s2" });
-
-    await tefapSubmissionService.createSubmission(
-      {
-        clientId: "c1",
-        clientName: "Jane",
-        form: { id: "f1", name: "F", version: 1 },
-        values: [],
-        supersedesId: "s1",
-      },
-      actor
-    );
-
-    expect(mockAddDoc.mock.calls[0][1]).toHaveProperty("supersedesId", "s1");
+    expect(created.revision).toBe("latest");
   });
 });
 
 describe("listSubmissions", () => {
+  it("lists corrections and originals with their own ward snapshots", async () => {
+    mockGetDocs.mockResolvedValue(
+      snapshotOf([
+        { id: "new", data: { clientId: "c1", ward: "2", supersedesId: "old" } },
+        { id: "old", data: { clientId: "c1" } },
+      ])
+    );
+
+    const rows = await listAllSubmissions();
+    expect(mockWhere).not.toHaveBeenCalled();
+    expect(rows.map(({ id, ward }) => [id, ward])).toEqual([
+      ["new", "2"],
+      ["old", undefined],
+    ]);
+  });
+
   it("queries by formId when one is given", async () => {
     await tefapSubmissionService.listSubmissions({ formId: "f1" });
 

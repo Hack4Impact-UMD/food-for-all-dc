@@ -1,26 +1,20 @@
-// TEFAP submissions: the append-only record of a client certifying eligibility
-// on a given template.
+// One current submission per client, template PDF and fiscal year.
 //
 // Only the answers are stored, never a filled PDF. The document is regenerated
 // on demand from (template bytes + field map + answers), which keeps Storage
 // holding nothing but the handful of blank templates.
-//
-// Submissions are never edited. A correction is a new submission carrying
-// supersedesId, so the record of what was certified, when, and by whom stays
-// intact - these back a federal eligibility determination.
 
 import {
   type QueryConstraint,
   Timestamp,
-  addDoc,
   collection,
   getDocs,
   orderBy,
   query,
-  serverTimestamp,
   where,
 } from "firebase/firestore";
-import { db } from "../auth/firebaseConfig";
+import { httpsCallable } from "firebase/functions";
+import { db, functions } from "../auth/firebaseConfig";
 import dataSources from "../config/dataSources";
 import { retry } from "../utils/retry";
 import { ServiceError, formatServiceError } from "../utils/serviceError";
@@ -32,11 +26,12 @@ import type { TefapActor, TefapFieldValue, TefapForm, TefapSubmission } from "..
 export interface CreateTefapSubmissionInput {
   clientId: string;
   clientName: string;
+  clientLastName?: string;
+  ward?: string;
   form: Pick<TefapForm, "id" | "name" | "version">;
   values: TefapFieldValue[];
   /** ISO date the resulting certification lapses on. */
   certExpiresOn?: string;
-  supersedesId?: string;
 }
 
 export interface TefapSubmissionQuery {
@@ -51,8 +46,11 @@ export interface TefapSubmissionQuery {
 
 const mapSubmission = (id: string, raw: Record<string, unknown>): TefapSubmission => ({
   id,
+  revision: typeof raw.revision === "string" ? raw.revision : undefined,
   clientId: (raw.clientId as string) ?? "",
   clientName: (raw.clientName as string) ?? "",
+  clientLastName: typeof raw.clientLastName === "string" ? raw.clientLastName.trim() : undefined,
+  ward: typeof raw.ward === "string" ? raw.ward.trim() || undefined : undefined,
   formId: (raw.formId as string) ?? "",
   formName: (raw.formName as string) ?? "",
   formVersion: (raw.formVersion as number) ?? 1,
@@ -74,9 +72,6 @@ export const defaultCertExpiry = (
   from: Date = new Date()
 ): string => tefapFormCertExpiry(form, from);
 
-/**
- * TEFAP Submission Service - append-only certification records.
- */
 class TefapSubmissionService {
   private static instance: TefapSubmissionService;
   private db = db;
@@ -107,20 +102,40 @@ class TefapSubmissionService {
     const record = {
       clientId: input.clientId,
       clientName: input.clientName,
+      ...(input.clientLastName?.trim() ? { clientLastName: input.clientLastName.trim() } : {}),
+      ...(input.ward?.trim() ? { ward: input.ward.trim() } : {}),
       formId: input.form.id,
       formName: input.form.name,
       formVersion: input.form.version,
       values: input.values,
       certExpiresOn: input.certExpiresOn ?? "",
-      ...(input.supersedesId ? { supersedesId: input.supersedesId } : {}),
-      submittedAt: serverTimestamp(),
       submittedBy: actor,
     };
 
     try {
-      const created = await addDoc(collection(this.db, this.submissionsCollection), record);
-      return mapSubmission(created.id, { ...record, submittedAt: new Date() });
+      const save = httpsCallable<typeof record, { id: string; revision: string }>(
+        functions,
+        "saveTefapSubmission"
+      );
+      const { data } = await save(record);
+      return mapSubmission(data.id, {
+        ...record,
+        revision: data.revision,
+        submittedAt: new Date(),
+      });
     } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        [
+          "functions/aborted",
+          "functions/failed-precondition",
+          "functions/invalid-argument",
+          "functions/permission-denied",
+        ].includes(String(error.code))
+      ) {
+        throw formatServiceError(error, error.message);
+      }
       throw formatServiceError(error, "Failed to save the TEFAP form.");
     }
   }
@@ -206,4 +221,6 @@ export const keepLatestPerClient = (submissions: TefapSubmission[]): TefapSubmis
 };
 
 export const tefapSubmissionService = TefapSubmissionService.getInstance();
+export const listAllSubmissions = (): Promise<TefapSubmission[]> =>
+  tefapSubmissionService.listSubmissions();
 export default TefapSubmissionService;

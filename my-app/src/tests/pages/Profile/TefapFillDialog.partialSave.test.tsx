@@ -1,15 +1,19 @@
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import type { TefapForm } from "../../../types/tefap-types";
+import type { TefapForm, TefapSubmission } from "../../../types/tefap-types";
 
-// Saving a TEFAP form is two writes: an append-only submission, then the
+// Saving a TEFAP form is two writes: the current submission, then the
 // client's certification date. When the second fails, the dialog keeps the
 // submission id so a retry does not record the certification twice. These tests
 // cover the consequence of holding that id: the answers behind it can no longer
 // change, so the dialog must stop offering to edit them.
 
-const mockCreateSubmission = jest.fn<Promise<{ id: string }>, unknown[]>();
+const mockCreateSubmission = jest.fn<Promise<TefapSubmission>, unknown[]>();
+const mockArchive = jest.fn<Promise<void>, unknown[]>();
+const mockZip = jest.fn<Promise<void>, unknown[]>();
+const mockHistory = jest.fn<Promise<TefapSubmission[]>, unknown[]>();
+const mockFill = jest.fn<Promise<{ bytes: Uint8Array; warnings: string[] }>, unknown[]>();
 const mockUpdateClient = jest.fn<Promise<void>, unknown[]>();
 const mockShowError = jest.fn();
 const mockShowSuccess = jest.fn();
@@ -70,7 +74,27 @@ const mockForm: TefapForm = {
   updatedBy: { uid: "u1", name: "Admin", email: "admin@example.test" },
 };
 
-jest.mock("file-saver", () => ({ saveAs: () => undefined }));
+const saved: TefapSubmission = {
+  id: "sub-1",
+  clientId: "c1",
+  clientName: "Original Name",
+  ward: "3",
+  formId: mockForm.id,
+  formName: mockForm.name,
+  formVersion: mockForm.version,
+  submittedAt: new Date("2026-05-01T12:00:00Z"),
+  submittedBy: mockForm.createdBy,
+  values: [{ field: "f1", value: "4" }],
+};
+
+jest.mock("../../../services/tefap-archive-service", () => ({
+  archiveSubmission: (...args: unknown[]) => mockArchive(...args),
+}));
+
+jest.mock("../../../pages/TefapForms/tefapExport", () => ({
+  submissionFileName: (submission: TefapSubmission) => `${submission.clientName}.pdf`,
+  zipCompletedPdf: (...args: unknown[]) => mockZip(...args),
+}));
 
 jest.mock("../../../auth/AuthProvider", () => ({
   useAuth: () => ({ user: { uid: "u1", email: "admin@example.test" }, name: "Admin" }),
@@ -85,7 +109,7 @@ jest.mock("../../../services/client-service", () => ({
 }));
 
 jest.mock("../../../utils/tefapPdf", () => ({
-  fillPdf: async () => ({ bytes: new Uint8Array([1, 2, 3]), warnings: [] }),
+  fillPdf: (...args: unknown[]) => mockFill(...args),
   inspectPdf: async () => ({
     pageCount: 1,
     pageSizes: [{ page: 1, width: 612, height: 792 }],
@@ -135,6 +159,7 @@ jest.mock("../../../pages/Profile/components/TefapPdfForm", () => ({
 jest.mock("../../../services/tefap-form-service", () => ({
   tefapFormService: {
     listForms: async () => [mockForm],
+    getForm: async () => mockForm,
     getTemplateBytes: async () => new Uint8Array([0]),
   },
 }));
@@ -142,16 +167,17 @@ jest.mock("../../../services/tefap-form-service", () => ({
 jest.mock("../../../services/tefap-submission-service", () => ({
   defaultCertExpiry: () => "2027-01-01",
   tefapSubmissionService: {
-    listForClient: async () => [],
+    listForClient: () => mockHistory(),
     createSubmission: (...args: unknown[]) => mockCreateSubmission(...args),
   },
 }));
 
 import TefapFillDialog from "../../../pages/Profile/components/TefapFillDialog";
 
-const client = { firstName: "Ada", lastName: "Lovelace" } as never;
+const client = { firstName: "Ada", lastName: "Lovelace", ward: "3" } as never;
 
 const onSubmitted = jest.fn();
+const onClose = jest.fn();
 
 const renderDialog = () =>
   render(
@@ -159,7 +185,7 @@ const renderDialog = () =>
       open
       clientId="c1"
       client={client}
-      onClose={jest.fn()}
+      onClose={onClose}
       onSubmitted={onSubmitted}
     />
   );
@@ -188,7 +214,11 @@ describe("TefapFillDialog partial save", () => {
     jest.clearAllMocks();
     URL.createObjectURL = jest.fn(() => "blob:preview");
     URL.revokeObjectURL = jest.fn();
-    mockCreateSubmission.mockResolvedValue({ id: "sub-1" });
+    mockCreateSubmission.mockResolvedValue(saved);
+    mockFill.mockResolvedValue({ bytes: new Uint8Array([1, 2, 3]), warnings: [] });
+    mockArchive.mockResolvedValue(undefined);
+    mockHistory.mockResolvedValue([]);
+    mockZip.mockResolvedValue(undefined);
     mockUpdateClient.mockResolvedValue(undefined);
   });
 
@@ -197,7 +227,7 @@ describe("TefapFillDialog partial save", () => {
     fireEvent.click(await screen.findByText("TEFAP 2026"));
 
     expect(
-      (await screen.findByLabelText(/Household size/, {}, { timeout: 3000 }) as HTMLInputElement)
+      ((await screen.findByLabelText(/Household size/, {}, { timeout: 3000 })) as HTMLInputElement)
         .disabled
     ).toBe(false);
     expect((screen.getByLabelText("Distribution site") as HTMLInputElement).disabled).toBe(true);
@@ -237,6 +267,8 @@ describe("TefapFillDialog partial save", () => {
     // Nothing was reported as saved.
     expect(mockShowSuccess).not.toHaveBeenCalled();
     expect(onSubmitted).not.toHaveBeenCalled();
+    expect(mockArchive).not.toHaveBeenCalled();
+    expect(mockZip).not.toHaveBeenCalled();
   });
 
   it("retries only the profile write and never records the submission twice", async () => {
@@ -248,11 +280,95 @@ describe("TefapFillDialog partial save", () => {
     await waitFor(() => expect(mockShowSuccess).toHaveBeenCalledWith("TEFAP form saved."));
 
     expect(mockCreateSubmission).toHaveBeenCalledTimes(1);
+    expect(mockArchive).toHaveBeenCalledWith(saved);
+    expect(mockZip).toHaveBeenCalledTimes(1);
     expect(mockUpdateClient).toHaveBeenCalledTimes(2);
     expect(mockUpdateClient).toHaveBeenLastCalledWith("c1", {
       tefapCert: true,
       tefapCertDate: "2027-01-01",
+      tefapSubmissionId: saved.id,
     });
+  });
+
+  it("can close after saving without closing a reopened dialog when the archive finishes", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    mockArchive.mockReturnValueOnce(pending);
+    renderDialog();
+    await reachReviewStep("4");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    finish();
+    await pending;
+    await screen.findByText("TEFAP 2026");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires an expiry before saving and explains permanent archive failures", async () => {
+    mockArchive.mockRejectedValueOnce(
+      Object.assign(new Error("Admin review required."), {
+        code: "functions/failed-precondition",
+      })
+    );
+    renderDialog();
+    await reachReviewStep("4");
+    const expiry = screen.getByLabelText(/Certification valid until/);
+    fireEvent.change(expiry, { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+    fireEvent.change(expiry, { target: { value: "2027-09-30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/Admin review required/);
+    expect(screen.queryByRole("button", { name: "Retry archive" })).toBeNull();
+  });
+
+  it("keeps the ZIP available after Drive failure and retries only the archive", async () => {
+    mockArchive.mockRejectedValueOnce(new Error("offline"));
+    renderDialog();
+    await reachReviewStep("4");
+    expect(mockZip).not.toHaveBeenCalled();
+    expect(mockArchive).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/archiving to Drive failed/i);
+    expect(mockCreateSubmission.mock.calls[0][0]).toMatchObject({ ward: "3" });
+    expect(mockZip).toHaveBeenCalledWith("Original Name.pdf", new Uint8Array([1, 2, 3]));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Download ZIP" }));
+    expect(mockZip).toHaveBeenCalledTimes(2);
+    expect(mockArchive).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry archive" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(mockArchive.mock.calls).toEqual([[saved], [saved]]);
+    expect(mockZip).toHaveBeenCalledTimes(2);
+    expect(mockCreateSubmission).toHaveBeenCalledTimes(1);
+    expect(mockUpdateClient).toHaveBeenCalledTimes(1);
+    expect(onSubmitted).toHaveBeenCalledTimes(1);
+  });
+
+  it("zips historical answers without using current profile data or archiving again", async () => {
+    mockHistory.mockResolvedValueOnce([saved]);
+    renderDialog();
+    fireEvent.click(await screen.findByRole("button", { name: "Download ZIP" }));
+    await waitFor(() =>
+      expect(mockZip).toHaveBeenCalledWith("Original Name.pdf", new Uint8Array([1, 2, 3]))
+    );
+    expect(mockFill).toHaveBeenCalledWith(new Uint8Array([0]), mockForm.fields, saved.values);
+    expect(mockArchive).not.toHaveBeenCalled();
+    expect(mockCreateSubmission).not.toHaveBeenCalled();
+  });
+
+  it("does not substitute a different template version for a historical download", async () => {
+    mockHistory.mockResolvedValueOnce([{ ...saved, formVersion: 2 }]);
+    renderDialog();
+    fireEvent.click(await screen.findByRole("button", { name: "Download ZIP" }));
+    await waitFor(() =>
+      expect(mockShowError).toHaveBeenCalledWith(expect.stringMatching(/saved version/))
+    );
+    expect(mockZip).not.toHaveBeenCalled();
+    expect(mockArchive).not.toHaveBeenCalled();
   });
 
   it("reports the certification date that was actually recorded", async () => {

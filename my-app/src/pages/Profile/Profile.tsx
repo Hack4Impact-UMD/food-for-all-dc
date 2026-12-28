@@ -1172,19 +1172,14 @@ const Profile = () => {
     });
   };
 
-  /**
-   * Called after a TEFAP form is completed for this client.
-   *
-   * The dialog has already written the new certification date to Firestore, but
-   * this component still holds the old one in state and writes the whole profile
-   * on save - without this the next save would put the stale date back.
-   */
   const handleTefapCertUpdated = (certExpiresOn: string) => {
-    setClientProfile((prev) => ({
-      ...prev,
+    // The dialog has already persisted this change, even if an edit is cancelled.
+    const certification = {
       tefapCert: isTefapCertValid(certExpiresOn),
       tefapCertDate: certExpiresOn,
-    }));
+    };
+    setClientProfile((prev) => ({ ...prev, ...certification }));
+    setPrevClientProfile((prev) => prev && { ...prev, ...certification });
     void refresh();
   };
 
@@ -1327,7 +1322,8 @@ const Profile = () => {
       );
       // Remove ALL config-driven dynamic field keys from top-level profile before saving
       const cleanedProfile = { ...clientProfile };
-      for (const key of configFieldIds) {
+      // Only the certification write owns this marker; the open profile may be stale.
+      for (const key of [...configFieldIds, "tefapSubmissionId"]) {
         if (key in cleanedProfile) {
           delete (cleanedProfile as Record<string, unknown>)[key];
         }
@@ -1478,13 +1474,19 @@ const Profile = () => {
           throw new Error("Client UID is missing for update.");
         }
         const previousEndDate = previousProfile.endDate || null;
+        const profileChanges: Partial<ClientProfile> = { ...updatedProfile };
+        // An unrelated merge must not roll back another staff member's certification.
+        if (previousProfile.tefapCertDate === clientProfile.tefapCertDate) {
+          delete profileChanges.tefapCert;
+          delete profileChanges.tefapCertDate;
+        }
         let cleanupErrorMessage: string | null = null;
         // Save profile + tags in parallel to reduce perceived save latency.
         await Promise.all([
           setDoc(
             doc(db, dataSources.firebase.clientsCollection, clientProfile.uid),
             normalizeClientDatesForWrite({
-              ...updatedProfile,
+              ...profileChanges,
               ...buildClientAuditWriteMetadata(user, name),
             }),
             { merge: true }

@@ -15,6 +15,7 @@ import ReferralAgenciesReport from "./pages/Reports/ReferralAgenciesReport";
 import ProtectedRoute from "./auth/ProtectedRoute";
 import ClientQueryTool from "./pages/ClientQueryTool/ClientQueryTool";
 import TefapFormsPage from "./pages/TefapForms/TefapFormsPage";
+import DownloadTefapFormsPage from "./pages/TefapForms/DownloadTefapFormsPage";
 import { UserType } from "./types";
 
 export interface RouteMeta {
@@ -67,6 +68,11 @@ export const routesConfig: AppRoute[] = [
     children: [
       // The layout route above already requires one of `dashboardRoles`, so these
       // need no further gate. Routes below narrow it further.
+      {
+        path: "tefap/download",
+        element: <DownloadTefapFormsPage />,
+        meta: { title: "Download TEFAP Forms", icon: "download" },
+      },
       {
         path: "clients",
         element: <Spreadsheet />,
@@ -131,6 +137,11 @@ export const routesConfig: AppRoute[] = [
               description: "Read-only ad-hoc client query tool",
               icon: "travel_explore",
             },
+          },
+          {
+            path: "tefap/archive",
+            element: <DownloadTefapFormsPage archiveAdmin />,
+            meta: { title: "TEFAP Archive Settings", icon: "settings" },
           },
           {
             path: "tefap",
