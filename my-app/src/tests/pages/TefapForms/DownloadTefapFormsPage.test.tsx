@@ -32,6 +32,7 @@ const mockListForms = jest.fn<Promise<unknown[]>, []>();
 const mockTemplate = jest.fn<Promise<Uint8Array>, []>();
 const mockForm = {
   id: "a",
+  status: "active",
   version: 1,
   storagePath: "test.pdf",
   fields: [{ key: "size", required: true, type: "text" }],
@@ -124,9 +125,32 @@ it("restricts archive management to admins", () => {
   expect(mockStatuses).not.toHaveBeenCalled();
 });
 
+it("keeps signed versions downloadable until the last mapping for their PDF is archived", async () => {
+  const v1 = { ...mockForm, status: "archived" };
+  const v2 = { ...mockForm, id: "b", version: 2, status: "active" };
+  mockList.mockResolvedValue([original]);
+  mockListForms.mockResolvedValueOnce([v1, v2]);
+  open(UserType.Manager);
+  expect(await screen.findByRole("option", { name: "Older v1" })).toBeTruthy();
+  fireEvent.click(screen.getByText("Download All"));
+  await waitFor(() =>
+    expect(mockDownload).toHaveBeenCalledWith([original], [v1, v2], expect.any(Function))
+  );
+  mockListForms.mockResolvedValueOnce([v1, { ...v2, status: "archived" }]);
+  fireEvent.click(screen.getByText("Refresh"));
+  await waitFor(() => expect(screen.queryByRole("option", { name: "Older v1" })).toBeNull());
+  expect(screen.queryByText("Sample Client")).toBeNull();
+});
+
+it("keeps retired submissions available for admin archive review", async () => {
+  mockListForms.mockResolvedValueOnce([{ ...mockForm, status: "archived" }]);
+  open(UserType.Admin, "/tefap/archive");
+  expect(await screen.findByRole("link", { name: "Sample Client" })).toBeTruthy();
+});
+
 it("hides archived templates from client rows, filters and downloads until restored", async () => {
   const retired = { ...original, formId: "old", formName: "Retired FY26" };
-  const template = { ...mockForm, id: "old", status: "archived" };
+  const template = { ...mockForm, id: "old", storagePath: "retired.pdf", status: "archived" };
   mockList.mockResolvedValue([
     retired,
     correction,

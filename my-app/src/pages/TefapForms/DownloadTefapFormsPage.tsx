@@ -263,10 +263,19 @@ export default function DownloadTefapFormsPage({
     Promise.all([listAllSubmissions(), tefapFormService.listForms(true)])
       .then(([submissions, templates]) => {
         if (!active) return;
+        // Field-map edits archive the previous version but reuse its original PDF.
+        const activePdfs = new Set(
+          templates
+            .filter((form) => form.status === "active" && form.storagePath)
+            .map((form) => form.storagePath)
+        );
         // Keep missing templates visible as errors and preserve historical Drive review.
         const hidden = new Set(
           templates
-            .filter((form) => !manageArchive && form.status === "archived")
+            .filter(
+              (form) =>
+                !manageArchive && form.status === "archived" && !activePdfs.has(form.storagePath)
+            )
             .map((form) => form.id)
         );
         const visible = submissions.filter((s) => !hidden.has(s.formId));
