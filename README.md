@@ -82,6 +82,11 @@ The system handles client intake, delivery scheduling, route optimization, and r
 ## TEFAP downloads and private archive
 
 Active Admin, Manager and Client Intake users can open **Download TEFAP Forms**.
+Editing a field mapping keeps earlier signed versions visible while any version
+of the same template PDF is active. Archiving the last active version under
+**Upload TEFAP Forms** hides all its submissions from this page and bulk downloads.
+Restoring a version makes them visible again on refresh. Historical Drive review
+remains available in **Archive settings**.
 Preview and ZIP downloads use saved submissions and their original template version,
 not current profile answers or a Drive login. A certification flag by itself is not
 a saved form. Signatures added outside the app are not captured.

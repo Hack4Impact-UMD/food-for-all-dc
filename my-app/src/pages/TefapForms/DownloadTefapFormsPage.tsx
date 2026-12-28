@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Alert,
+  Box,
   Button,
   Checkbox,
   Dialog,
@@ -52,18 +53,14 @@ const archiveLabel = (statuses: Statuses | null | undefined, id: string) => {
 };
 const tableSx = { tableLayout: "fixed", borderCollapse: "separate", minWidth: 760 };
 
-function Columns({ archive }: { archive: boolean }) {
-  return (
-    <colgroup>
-      <col style={{ width: 80 }} />
-      <col style={{ width: "20%" }} />
-      <col />
-      <col style={{ width: "25%" }} />
-      {archive && <col style={{ width: "15%" }} />}
-      <col style={{ width: 112 }} />
-    </colgroup>
-  );
-}
+const columnWidths = (archive: boolean) => [
+  "80px",
+  "20%",
+  undefined,
+  "25%",
+  ...(archive ? ["15%"] : []),
+  "112px",
+];
 
 const tableComponents: TableComponents<TefapSubmission[], boolean> = {
   EmptyPlaceholder: ({ context }) => (
@@ -89,8 +86,8 @@ const tableComponents: TableComponents<TefapSubmission[], boolean> = {
           whiteSpace: "nowrap",
         },
         "& .MuiTableSortLabel-root": { fontWeight: "inherit", gap: 0.75 },
-        "& tbody > tr:has(> td.MuiTableCell-paddingCheckbox)": {
-          "&:hover, &:has(> td.MuiTableCell-paddingCheckbox input:checked)": {
+        "& > tbody > tr[data-index]": {
+          "&:hover, &:has(input:checked)": {
             bgcolor: "var(--color-background-green-light)",
           },
           "&:hover": {
@@ -103,7 +100,11 @@ const tableComponents: TableComponents<TefapSubmission[], boolean> = {
         "& .MuiLink-root:hover": { textDecoration: "underline" },
       }}
     >
-      <Columns archive={context} />
+      <colgroup>
+        {columnWidths(context).map((width, index) => (
+          <col key={index} style={{ width }} />
+        ))}
+      </colgroup>
       {children}
     </Table>
   ),
@@ -262,8 +263,27 @@ export default function DownloadTefapFormsPage({
     Promise.all([listAllSubmissions(), tefapFormService.listForms(true)])
       .then(([submissions, templates]) => {
         if (!active) return;
-        setRecords(
-          [...submissions].sort((a, b) => b.submittedAt.getTime() - a.submittedAt.getTime())
+        // Field-map edits archive the previous version but reuse its original PDF.
+        const activePdfs = new Set(
+          templates
+            .filter((form) => form.status === "active" && form.storagePath)
+            .map((form) => form.storagePath)
+        );
+        // Keep missing templates visible as errors and preserve historical Drive review.
+        const hidden = new Set(
+          templates
+            .filter(
+              (form) =>
+                !manageArchive && form.status === "archived" && !activePdfs.has(form.storagePath)
+            )
+            .map((form) => form.id)
+        );
+        const visible = submissions.filter((s) => !hidden.has(s.formId));
+        setRecords(visible.sort((a, b) => b.submittedAt.getTime() - a.submittedAt.getTime()));
+        setFilters((current) =>
+          current.form && !visible.some((s) => formKey(s) === current.form)
+            ? { ...current, form: "" }
+            : current
         );
         setForms(templates);
       })
@@ -603,12 +623,16 @@ export default function DownloadTefapFormsPage({
                 </TableRow>
               )}
               itemContent={(_, group) => {
+                const cell =
+                  group.length === 1
+                    ? ({ component: "td" } as const)
+                    : ({ component: "div", role: "cell" } as const);
                 const cells = (s: TefapSubmission, index: number) => {
                   const form = templateFor(s, forms);
                   const label = `${s.clientName} ${formLabel(s)} (${s.id})`;
                   return (
-                    <>
-                      <TableCell padding="checkbox">
+                    <React.Fragment key={s.id}>
+                      <TableCell {...cell} padding="checkbox">
                         <Checkbox
                           inputProps={{ "aria-label": `Select ${label}` }}
                           disabled={busy}
@@ -621,9 +645,9 @@ export default function DownloadTefapFormsPage({
                           }}
                         />
                       </TableCell>
-                      {index === 0 && (
-                        <TableCell rowSpan={group.length}>
-                          {s.clientId ? (
+                      <TableCell {...cell}>
+                        {index === 0 &&
+                          (s.clientId ? (
                             <Link
                               component={RouterLink}
                               to={`/profile/${encodeURIComponent(s.clientId)}`}
@@ -632,10 +656,9 @@ export default function DownloadTefapFormsPage({
                             </Link>
                           ) : (
                             s.clientName
-                          )}
-                        </TableCell>
-                      )}
-                      <TableCell>
+                          ))}
+                      </TableCell>
+                      <TableCell {...cell}>
                         {form && form.version === s.formVersion ? (
                           <Link
                             component="button"
@@ -652,11 +675,13 @@ export default function DownloadTefapFormsPage({
                         )}
                         {s.supersedesId && " (correction)"}
                       </TableCell>
-                      <TableCell>
+                      <TableCell {...cell}>
                         {s.submittedAt.toLocaleString("en-US", { timeZone: deliveryDate.zone })}
                       </TableCell>
-                      {manageArchive && <TableCell>{archiveLabel(statuses, s.id)}</TableCell>}
-                      <TableCell>
+                      {manageArchive && (
+                        <TableCell {...cell}>{archiveLabel(statuses, s.id)}</TableCell>
+                      )}
+                      <TableCell {...cell}>
                         <IconButton
                           aria-label={`Download ZIP for ${label}`}
                           disabled={busy}
@@ -665,21 +690,38 @@ export default function DownloadTefapFormsPage({
                           <DownloadIcon />
                         </IconButton>
                       </TableCell>
-                    </>
+                    </React.Fragment>
                   );
                 };
                 if (group.length === 1) return cells(group[0], 0);
-                // Keep the row-spanning client cell inside one measured virtual item.
+                // One virtual table row per client. Each grid line grows with its longest field.
+                const widths = columnWidths(manageArchive);
                 return (
-                  <TableCell padding="none" colSpan={manageArchive ? 6 : 5} sx={{ border: 0 }}>
-                    <Table size="small" sx={tableSx}>
-                      <Columns archive={manageArchive} />
-                      <TableBody>
-                        {group.map((s, index) => (
-                          <TableRow key={s.id}>{cells(s, index)}</TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
+                  <TableCell padding="none" colSpan={widths.length}>
+                    <Box
+                      role="table"
+                      aria-label={`TEFAP forms for ${group[0].clientName || "client"}`}
+                      sx={{
+                        '& > [role="row"]': {
+                          display: "grid",
+                          gridTemplateColumns: widths
+                            .map((width) => width ?? "minmax(0, 1fr)")
+                            .join(" "),
+                          alignItems: "center",
+                        },
+                        "& .MuiTableCell-root": {
+                          border: 0,
+                          width: "auto",
+                          overflowWrap: "anywhere",
+                        },
+                      }}
+                    >
+                      {group.map((submission, index) => (
+                        <Box key={submission.id} role="row">
+                          {cells(submission, index)}
+                        </Box>
+                      ))}
+                    </Box>
                   </TableCell>
                 );
               }}

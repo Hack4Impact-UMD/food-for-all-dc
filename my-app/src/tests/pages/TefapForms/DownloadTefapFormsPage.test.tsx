@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, jest } from "@jest/globals";
 import { MemoryRouter, useRoutes } from "react-router-dom";
 import { VirtuosoMockContext } from "react-virtuoso";
@@ -32,6 +32,7 @@ const mockListForms = jest.fn<Promise<unknown[]>, []>();
 const mockTemplate = jest.fn<Promise<Uint8Array>, []>();
 const mockForm = {
   id: "a",
+  status: "active",
   version: 1,
   storagePath: "test.pdf",
   fields: [{ key: "size", required: true, type: "text" }],
@@ -124,6 +125,53 @@ it("restricts archive management to admins", () => {
   expect(mockStatuses).not.toHaveBeenCalled();
 });
 
+it("keeps signed versions downloadable until the last mapping for their PDF is archived", async () => {
+  const v1 = { ...mockForm, status: "archived" };
+  const v2 = { ...mockForm, id: "b", version: 2, status: "active" };
+  mockList.mockResolvedValue([original]);
+  mockListForms.mockResolvedValueOnce([v1, v2]);
+  open(UserType.Manager);
+  expect(await screen.findByRole("option", { name: "Older v1" })).toBeTruthy();
+  fireEvent.click(screen.getByText("Download All"));
+  await waitFor(() =>
+    expect(mockDownload).toHaveBeenCalledWith([original], [v1, v2], expect.any(Function))
+  );
+  mockListForms.mockResolvedValueOnce([v1, { ...v2, status: "archived" }]);
+  fireEvent.click(screen.getByText("Refresh"));
+  await waitFor(() => expect(screen.queryByRole("option", { name: "Older v1" })).toBeNull());
+  expect(screen.queryByText("Sample Client")).toBeNull();
+});
+
+it("keeps retired submissions available for admin archive review", async () => {
+  mockListForms.mockResolvedValueOnce([{ ...mockForm, status: "archived" }]);
+  open(UserType.Admin, "/tefap/archive");
+  expect(await screen.findByRole("link", { name: "Sample Client" })).toBeTruthy();
+});
+
+it("hides archived templates from client rows, filters and downloads until restored", async () => {
+  const retired = { ...original, formId: "old", formName: "Retired FY26" };
+  const template = { ...mockForm, id: "old", storagePath: "retired.pdf", status: "archived" };
+  mockList.mockResolvedValue([
+    retired,
+    correction,
+    { ...retired, id: "three", clientId: "456", clientName: "Archived Only" },
+  ]);
+  mockListForms.mockResolvedValueOnce([mockForm, template]);
+  open(UserType.Admin);
+  fireEvent.click(await screen.findByLabelText("Select all matching submissions"));
+  expect(screen.getByText("1 selected")).toBeTruthy();
+  expect(screen.queryByText("Archived Only")).toBeNull();
+  expect(screen.queryAllByText(/Retired FY26/)).toHaveLength(0);
+  fireEvent.click(screen.getByText("Download All"));
+  await waitFor(() =>
+    expect(mockDownload).toHaveBeenCalledWith([correction], expect.any(Array), expect.any(Function))
+  );
+  mockListForms.mockResolvedValueOnce([mockForm, { ...template, status: "active" }]);
+  fireEvent.click(screen.getByText("Refresh"));
+  expect(await screen.findByText("Archived Only")).toBeTruthy();
+  expect(screen.getByRole("option", { name: "Retired FY26 v1" })).toBeTruthy();
+});
+
 it("links each client to their own profile without linking incomplete records to a new profile", async () => {
   mockList.mockResolvedValueOnce([
     original,
@@ -190,12 +238,33 @@ it("defaults to surname order using saved compound names and ignoring legacy fam
   ]);
 });
 
+it.each([
+  ["/tefap/download", 5],
+  ["/tefap/archive", 6],
+] as const)("exposes each grouped form as an accessible row on %s", async (path, columns) => {
+  open(UserType.Admin, path);
+  const table = await screen.findByRole("table", { name: "TEFAP forms for Sample Client" });
+  const rows = within(table).getAllByRole("row");
+  expect(rows).toHaveLength(2);
+  for (const row of rows) {
+    expect(within(row).getAllByRole("cell")).toHaveLength(columns);
+    expect(within(row).getByRole("checkbox")).toBeTruthy();
+    expect(within(row).getByRole("button", { name: /^Download ZIP/ })).toBeTruthy();
+  }
+});
+
 it("previews the newest correction separately from ZIP download even without Drive", async () => {
   open(UserType.ClientIntake);
   const links = await screen.findAllByRole("button", { name: "Older v1" });
   expect(links).toHaveLength(2);
   const client = screen.getByRole("link", { name: "Sample Client" });
-  expect(client.closest("td")?.rowSpan).toBe(2);
+  const row = client.closest("tr");
+  expect(row).not.toBeNull();
+  expect(links[0].closest("tr")).toBe(row);
+  expect(links[1].closest("tr")).toBe(row);
+  expect(row?.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
+  expect(row?.querySelectorAll('button[aria-label^="Download ZIP for"]')).toHaveLength(2);
+  expect(row?.querySelector("table")).toBeNull();
   expect(screen.queryByText("Drive settings")).toBeNull();
   expect(screen.queryByText(/Review selected/)).toBeNull();
   fireEvent.click(links[0]);
