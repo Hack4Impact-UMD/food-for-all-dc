@@ -28,8 +28,17 @@ describe("BulkDownloadDialog", () => {
   it("allows large ZIP exports, keeps warnings visible and retries an individual part", async () => {
     const records = Array.from({ length: 301 }, (_, index) => ({ id: String(index) }));
     mockList.mockResolvedValue(records);
-    const retry = jest.fn(async () => ["PDF warning"]);
+    const retry = jest.fn(async () => ({
+      requested: 301,
+      exported: 301,
+      failures: [],
+      warnings: ["PDF warning"],
+      retryParts: [],
+    }));
     mockDownload.mockResolvedValue({
+      requested: 301,
+      exported: 300,
+      failures: ["test.pdf: offline"],
       warnings: ["Missing template"],
       retryParts: [{ label: "Ward 1", retry }],
     });
@@ -43,7 +52,8 @@ describe("BulkDownloadDialog", () => {
     expect(mockSuccess).not.toHaveBeenCalled();
     expect(close).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Retry Ward 1" }));
-    await waitFor(() => expect(mockSuccess).toHaveBeenCalled());
+    expect(await screen.findByText(/Requested: 301.*Exported: 301.*Failed: 0/)).toBeTruthy();
+    expect(screen.getByText("PDF warning")).toBeTruthy();
     expect(retry).toHaveBeenCalledTimes(1);
     expect(mockDownload).toHaveBeenCalledTimes(1);
   }, 20000);

@@ -91,7 +91,9 @@ beforeEach(() => {
   mockList.mockResolvedValue([original, correction]);
   mockListForms.mockResolvedValue([mockForm]);
   mockStatuses.mockResolvedValue({});
-  mockDownload.mockReturnValue(Promise.resolve({ warnings: [], retryParts: [] }));
+  mockDownload.mockReturnValue(
+    Promise.resolve({ requested: 2, exported: 2, failures: [], warnings: [], retryParts: [] })
+  );
 });
 
 it.each([null, UserType.Driver])("denies downloads to %s before loading records", (role) => {
@@ -293,20 +295,34 @@ it("archives only approved eligible records and reports failures and skips", asy
   ]);
 });
 
-it("shows partial export warnings and retries only the chosen ZIP", async () => {
-  const retry = jest.fn(async () => ["Retried with a PDF warning"]);
+it("shows failure details and updates the original totals after retrying failed forms", async () => {
+  const retry = jest.fn(async () => ({
+    requested: 2,
+    exported: 2,
+    failures: [],
+    warnings: ["Retried with a PDF warning"],
+    retryParts: [],
+  }));
   mockDownload.mockReturnValueOnce(
     Promise.resolve({
-      warnings: ["Missing template"],
-      retryParts: [{ label: "Part 2", retry }],
+      requested: 2,
+      exported: 1,
+      failures: ["Form.pdf: Missing template"],
+      warnings: [],
+      retryParts: [],
+      retryFailed: retry,
     })
   );
   open(UserType.Admin);
   fireEvent.click(await screen.findByText("Download All"));
-  expect(await screen.findByText("Missing template")).toBeTruthy();
-  fireEvent.click(screen.getByText("Retry Part 2"));
+  expect(await screen.findByText(/Requested: 2.*Exported: 1.*Failed: 1/)).toBeTruthy();
+  fireEvent.click(screen.getByText("View failed forms"));
+  expect(screen.getByText("Form.pdf: Missing template")).toBeTruthy();
+  fireEvent.click(screen.getByText("Retry failed forms"));
   await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
   expect(await screen.findByText("Retried with a PDF warning")).toBeTruthy();
+  expect(screen.getByText(/Requested: 2.*Exported: 2.*Failed: 0/)).toBeTruthy();
+  expect(screen.queryByText("Retry failed forms")).toBeNull();
   expect(mockDownload).toHaveBeenCalledTimes(1);
   expect(mockArchive).not.toHaveBeenCalled();
 });

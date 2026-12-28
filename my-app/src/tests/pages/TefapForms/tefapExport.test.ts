@@ -150,6 +150,7 @@ describe("buildExport", () => {
       rows: rowsOf(2),
       loadTemplate: () => template(2),
     });
+    if (!result.blob) throw new Error("Expected a ZIP");
     const zip = await JSZip.loadAsync(await blobBytes(result.blob));
 
     for (const file of zip.file(/\.pdf$/)) {
@@ -159,9 +160,13 @@ describe("buildExport", () => {
 
   it("puts only the completed PDFs in a bulk ZIP", async () => {
     const result = await buildExport({ rows: rowsOf(2), loadTemplate });
+    if (!result.blob) throw new Error("Expected a ZIP");
     const zip = await JSZip.loadAsync(await blobBytes(result.blob));
 
-    expect(Object.keys(zip.files)).toEqual([expect.stringMatching(/\.pdf$/), expect.stringMatching(/\.pdf$/)]);
+    expect(Object.keys(zip.files)).toEqual([
+      expect.stringMatching(/\.pdf$/),
+      expect.stringMatching(/\.pdf$/),
+    ]);
     expect(result.fileName).toMatch(/\.zip$/);
   });
 
@@ -185,7 +190,7 @@ describe("buildExport", () => {
   });
 
   // One unusable record should not cost an admin the other several hundred.
-  it("reports a warning only for the skipped document", async () => {
+  it("reports a failure only for the skipped document", async () => {
     let call = 0;
     const flaky = async () => {
       call += 1;
@@ -196,18 +201,18 @@ describe("buildExport", () => {
     const result = await buildExport({ rows: rowsOf(3), loadTemplate: flaky });
 
     expect(result.documentCount).toBe(2);
-    expect(result.warnings).toEqual([expect.stringContaining("NOT EXPORTED: template gone")]);
+    expect(Array.from(result.failures.values())).toEqual(["template gone"]);
   });
 
-  it("fails loudly when nothing at all could be rebuilt", async () => {
-    await expect(
-      buildExport({
-        rows: rowsOf(2),
-        loadTemplate: async () => {
-          throw new Error("storage down");
-        },
-      })
-    ).rejects.toThrow("None of the selected forms could be rebuilt.");
+  it("returns all failures and no ZIP when nothing can be rebuilt", async () => {
+    const result = await buildExport({
+      rows: rowsOf(2),
+      loadTemplate: async () => {
+        throw new Error("storage down");
+      },
+    });
+    expect(result.blob).toBeNull();
+    expect(Array.from(result.failures.values())).toEqual(["storage down", "storage down"]);
   });
 
   it("names the export after the chosen form", async () => {
@@ -257,16 +262,16 @@ describe("completed form downloads", () => {
     );
     const zip = await readZip();
     expect(zip.file(/\.pdf$/)).toHaveLength(2);
-    expect(result.warnings).toEqual([expect.stringContaining("v2 is unavailable")]);
+    expect(result.failures).toEqual([expect.stringContaining("v2 is unavailable")]);
+    expect(result).toMatchObject({ requested: 3, exported: 2 });
     expect(Object.keys(zip.files)).toHaveLength(2);
     expect(mockLoad).toHaveBeenCalledTimes(2);
   });
 
   it("never saves empty ZIPs or silently substitutes another template", async () => {
     await expect(downloadCompletedForms([], [])).rejects.toThrow(/no completed/);
-    await expect(downloadCompletedForms([submission()], [form({ version: 2 })])).rejects.toThrow(
-      /v1 is unavailable/
-    );
+    const result = await downloadCompletedForms([submission()], [form({ version: 2 })]);
+    expect(result.failures).toEqual([expect.stringContaining("v1 is unavailable")]);
     expect(mockSave).not.toHaveBeenCalled();
   });
 
@@ -302,6 +307,21 @@ describe("completed form downloads", () => {
     ]);
   });
 
+  it("retries only failures and preserves the duplicate filename suffix and original totals", async () => {
+    mockLoad.mockResolvedValueOnce(await template()).mockRejectedValueOnce(new Error("offline"));
+    const result = await downloadCompletedForms([submission(), submission({ id: "s2" })], [form()]);
+    expect(result).toMatchObject({
+      requested: 2,
+      exported: 1,
+      failures: [expect.stringContaining("_2.pdf: offline")],
+    });
+    const retried = await result.retryFailed?.();
+    expect(retried).toMatchObject({ requested: 2, exported: 2, failures: [] });
+    expect(retried?.retryFailed).toBeUndefined();
+    expect(mockLoad).toHaveBeenCalledTimes(3);
+    expect(Object.keys((await readZip(1)).files)).toEqual([expect.stringMatching(/_2\.pdf$/)]);
+  });
+
   it("builds numbered ZIPs sequentially and retries only the requested part", async () => {
     const records = rowsOf(301).map(({ submission }) => submission);
     const fill = jest
@@ -312,7 +332,9 @@ describe("completed form downloads", () => {
       throw new Error("blocked");
     });
     const result = await downloadCompletedForms(records, [form()], progress);
-    expect(result.warnings).toEqual([expect.stringContaining("blocked")]);
+    expect(result.failures).toHaveLength(300);
+    expect(result.failures[0]).toContain("blocked");
+    expect(result.exported).toBe(1);
     expect(mockSave).toHaveBeenCalledTimes(2);
     expect((await readZip()).file(/\.pdf$/)).toHaveLength(300);
     expect((await readZip(1)).file(/\.pdf$/)).toHaveLength(1);
@@ -323,10 +345,10 @@ describe("completed form downloads", () => {
       bytes: new Uint8Array([1]),
       warnings: [{ fieldKey: "name", code: "text-overflow", message: "Name overflow" }],
     });
-    await expect(result.retryParts[1].retry()).resolves.toEqual([
-      expect.stringContaining("blocked"),
-      expect.stringContaining("Name overflow"),
-    ]);
+    const retried = await result.retryParts[1].retry();
+    expect(retried.failures).toEqual(result.failures);
+    expect(retried.warnings).toEqual([expect.stringContaining("Name overflow")]);
+    expect(retried.exported).toBe(1);
     expect(fill).toHaveBeenCalledTimes(1);
     expect(mockSave.mock.calls[2][1]).toBe(mockSave.mock.calls[1][1]);
   });
@@ -336,7 +358,8 @@ describe("completed form downloads", () => {
       rowsOf(301).map((row) => row.submission),
       []
     );
-    expect(result.warnings[0]).toMatch(/No ZIPs/);
+    expect(result.exported).toBe(0);
+    expect(result.failures).toHaveLength(301);
     expect(result.retryParts).toHaveLength(2);
     expect(mockSave).not.toHaveBeenCalled();
   });
@@ -348,6 +371,7 @@ describe("completed form downloads", () => {
     });
     const result = await downloadCompletedForms([submission()], [form()]);
     expect(result.warnings).toEqual([expect.stringContaining("Name overflow")]);
+    expect(result).toMatchObject({ requested: 1, exported: 1, failures: [] });
     expect((await readZip()).file(/\.pdf$/)).toHaveLength(1);
   });
 

@@ -38,6 +38,7 @@ import { archiveSubmission, getArchiveStatuses } from "../../services/tefap-arch
 import { deliveryDate } from "../../utils/deliveryDate";
 import { reconcileFieldsWithInspection, validateRequired } from "../../utils/tefapFields";
 import { downloadCompletedForms, previewCompletedForm } from "./tefapExport";
+import DownloadSummary from "./DownloadSummary";
 import TefapDriveSettings from "./TefapDriveSettings";
 import { pageContainerSx, pageTitleSx, primaryButtonSx, secondaryButtonSx } from "./tefapStyles";
 
@@ -537,31 +538,12 @@ export default function DownloadTefapFormsPage({
               {error}
             </Alert>
           )}
-          {!!result?.warnings.length && (
-            <Alert severity="warning">
-              {result.warnings.map((warning, i) => (
-                <div key={i}>{warning}</div>
-              ))}
-            </Alert>
-          )}
-          {!!result?.retryParts.length && (
-            <Alert severity="info">
-              If your browser blocked any ZIPs, retry them individually.
-              {result.retryParts.map((part) => (
-                <Button
-                  key={part.label}
-                  disabled={busy}
-                  onClick={() =>
-                    run("Retrying ZIP…", async () => {
-                      const warnings = await part.retry();
-                      setResult({ ...result, warnings });
-                    })
-                  }
-                >
-                  Retry {part.label}
-                </Button>
-              ))}
-            </Alert>
+          {result && (
+            <DownloadSummary
+              result={result}
+              busy={busy}
+              onRetry={(retry) => run("Retrying ZIP…", async () => setResult(await retry()))}
+            />
           )}
           <Paper
             sx={{

@@ -21,6 +21,7 @@ import { tefapSubmissionService } from "../../services/tefap-submission-service"
 import { useNotifications } from "../../components/NotificationProvider";
 import { type CompletedDownload, ZIP_DOCUMENT_LIMIT, downloadCompletedForms } from "./tefapExport";
 import { primaryButtonSx, quietButtonSx } from "./tefapStyles";
+import DownloadSummary from "./DownloadSummary";
 
 interface BulkDownloadDialogProps {
   open: boolean;
@@ -31,7 +32,7 @@ interface BulkDownloadDialogProps {
 const ALL_FORMS = "__all__";
 
 const BulkDownloadDialog: React.FC<BulkDownloadDialogProps> = ({ open, forms, onClose }) => {
-  const { showError, showSuccess } = useNotifications();
+  const { showError } = useNotifications();
 
   const [formId, setFormId] = useState<string>(ALL_FORMS);
   const [from, setFrom] = useState("");
@@ -74,23 +75,13 @@ const BulkDownloadDialog: React.FC<BulkDownloadDialogProps> = ({ open, forms, on
     };
   }, [formId, from, latestOnly, open, showError, to]);
 
-  const handleExport = async (retry?: () => Promise<string[]>) => {
+  const handleExport = async (retry?: () => Promise<CompletedDownload>) => {
     setRunning(true);
     try {
-      if (retry) {
-        const warnings = await retry();
-        setResult((current) => current && { ...current, warnings });
-        showSuccess("ZIP download requested.");
-        return;
-      }
-      setResult(null);
-      const download = await downloadCompletedForms(submissions, forms, setProgress);
-      if (download.warnings.length || download.retryParts.length) {
-        setResult(download);
-      } else {
-        showSuccess(`Prepared ${submissions.length} form(s) for download.`);
-        onClose();
-      }
+      if (!retry) setResult(null);
+      setResult(
+        retry ? await retry() : await downloadCompletedForms(submissions, forms, setProgress)
+      );
     } catch (error) {
       showError(error instanceof Error ? error.message : "Failed to build the export.");
     } finally {
@@ -164,9 +155,7 @@ const BulkDownloadDialog: React.FC<BulkDownloadDialogProps> = ({ open, forms, on
             <Typography variant="body2">
               {counting ? "Counting..." : `${submissions.length} completed form(s) selected.`}
             </Typography>
-            <Typography variant="body2">
-              ZIP containing only individual PDFs.
-            </Typography>
+            <Typography variant="body2">ZIP containing only individual PDFs.</Typography>
             {submissions.length > ZIP_DOCUMENT_LIMIT && (
               <Alert severity="info" sx={{ mt: 1 }}>
                 Allow multiple downloads. Forms are grouped by saved ward in ZIPs of up to{" "}
@@ -175,23 +164,7 @@ const BulkDownloadDialog: React.FC<BulkDownloadDialogProps> = ({ open, forms, on
             )}
           </Box>
 
-          {result && result.warnings.length > 0 && (
-            <Alert severity="warning" sx={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>
-              {result.warnings.join("\n")}
-            </Alert>
-          )}
-          {result && result.retryParts.length > 0 && (
-            <Stack>
-              <Typography variant="body2">
-                If the browser blocked any downloads, retry those ZIPs individually.
-              </Typography>
-              {result.retryParts.map(({ label, retry }) => (
-                <Button key={label} disabled={running} onClick={() => void handleExport(retry)}>
-                  Retry {label}
-                </Button>
-              ))}
-            </Stack>
-          )}
+          {result && <DownloadSummary result={result} busy={running} onRetry={handleExport} />}
           {progress && (
             <Box>
               <LinearProgress />

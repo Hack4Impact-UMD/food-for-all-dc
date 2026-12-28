@@ -96,8 +96,11 @@ and frontend. Direct browser writes to submissions are disabled.
 
 Downloads intentionally use ZIPs with individual PDFs instead of the old merged
 print PDF. Up to 300 forms go in one ZIP; larger requests split by saved ward (or Unknown
-ward), then into parts of at most 300. ZIPs contain only PDFs. Check on-screen warnings. Retry
-individual parts if the browser blocks multiple downloads. Protect downloaded
+ward), then into parts of at most 300. ZIPs contain only PDFs. The on-screen summary
+counts requested, exported and failed forms. **View failed forms** lists filenames
+and reasons. **Retry failed forms** exports only those forms in separate ZIPs.
+Exported counts PDFs sent to the browser, not confirmed saves. Retry individual
+parts if the browser blocks multiple downloads. Protect downloaded
 copies separately from the app.
 
 ### Deployment and first connection

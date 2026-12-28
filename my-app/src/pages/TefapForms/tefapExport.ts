@@ -11,6 +11,7 @@ export const ZIP_DOCUMENT_LIMIT = 300;
 export interface TefapExportRow {
   submission: TefapSubmission;
   form?: TefapForm;
+  fileName?: string;
 }
 
 export interface TefapExportProgress {
@@ -19,10 +20,11 @@ export interface TefapExportProgress {
 }
 
 export interface TefapExportResult {
-  blob: Blob;
+  blob: Blob | null;
   fileName: string;
   documentCount: number;
   warnings: string[];
+  failures: Map<TefapExportRow, string>;
 }
 
 /** Filename for one client's completed form. */
@@ -115,9 +117,7 @@ export const previewCompletedForm = async (
   }
 };
 
-const createZip = async (
-  documents: Array<{ name: string; bytes: Uint8Array }>
-): Promise<Blob> => {
+const createZip = async (documents: Array<{ name: string; bytes: Uint8Array }>): Promise<Blob> => {
   const JSZip = (await import("jszip")).default;
   const zip = new JSZip();
   for (const entry of documents) zip.file(entry.name, entry.bytes);
@@ -149,10 +149,12 @@ export const buildExport = async (options: BuildExportOptions): Promise<TefapExp
     );
   }
 
-  const names = uniqueFileNames(rows.map((row) => submissionFileName(row.submission)));
+  const names = uniqueFileNames(
+    rows.map((row) => row.fileName ?? submissionFileName(row.submission))
+  );
 
   const warnings: string[] = [];
-  const failures = new Set<string>();
+  const failures = new Map<TefapExportRow, string>();
   const documents: Array<{ name: string; bytes: Uint8Array }> = [];
 
   for (let index = 0; index < rows.length; index += 1) {
@@ -166,29 +168,21 @@ export const buildExport = async (options: BuildExportOptions): Promise<TefapExp
         warnings.push(`${names[index]}: ${issues.map(({ message }) => message).join("; ")}`);
       }
     } catch (error) {
-      const reason = `NOT EXPORTED: ${error instanceof Error ? error.message : "unknown error"}`;
-      failures.add(reason);
-      warnings.push(`${names[index]}: ${reason}`);
+      failures.set(row, error instanceof Error ? error.message : "Could not rebuild this PDF.");
     }
 
     onProgress?.({ completed: index + 1, total: rows.length });
   }
 
-  if (documents.length === 0) {
-    throw new ServiceError(
-      `None of the selected forms could be rebuilt. ${Array.from(failures).join("; ")}`,
-      "tefap/export-all-failed"
-    );
-  }
-
   return {
-    blob: await createZip(documents),
+    blob: documents.length ? await createZip(documents) : null,
     fileName:
       rows.length === 1 && !options.label
         ? names[0].replace(/\.pdf$/i, ".zip")
         : sanitizeFilename(`${label}_${deliveryDate.todayISODateString()}.zip`),
     documentCount: documents.length,
     warnings,
+    failures,
   };
 };
 
@@ -235,8 +229,12 @@ export const planDownloadParts = (submissions: TefapSubmission[], forms: TefapFo
 };
 
 export interface CompletedDownload {
+  requested: number;
+  exported: number;
+  failures: string[];
   warnings: string[];
-  retryParts: Array<{ label: string; retry: () => Promise<string[]> }>;
+  retryFailed?: () => Promise<CompletedDownload>;
+  retryParts: Array<{ label: string; retry: () => Promise<CompletedDownload> }>;
 }
 
 export const downloadCompletedForms = async (
@@ -247,44 +245,65 @@ export const downloadCompletedForms = async (
   const parts = planDownloadParts(submissions, forms);
   if (!parts.length) throw new Error("There are no completed forms to export.");
 
+  const failures = new Map<TefapExportRow, string>();
   const partWarnings = new Map<string, string[]>();
-  const retryParts: CompletedDownload["retryParts"] = [];
-  let prepared = 0;
-  for (const [index, { label, rows }] of parts.entries()) {
+  for (const { rows } of parts) {
+    // Keep collision suffixes stable when a retry contains only some of the PDFs.
+    const names = uniqueFileNames(rows.map((row) => submissionFileName(row.submission)));
+    rows.forEach((row, i) => {
+      row.fileName = names[i];
+    });
+  }
+
+  async function download(index: number, failedOnly = false) {
+    const part = parts[index];
+    const rows = failedOnly ? part.rows.filter((row) => failures.has(row)) : part.rows;
+    if (!rows.length) return;
+    const label = failedOnly ? `${part.label}_retry` : part.label;
     const prefix = `ZIP ${index + 1} of ${parts.length}: ${label}`;
-    const download = async () => {
+    try {
       onProgress?.(`${prefix} — preparing…`);
       const result = await buildExport({
         rows,
         label: submissions.length > 1 ? label : undefined,
         onProgress: ({ completed, total }) => onProgress?.(`${prefix} — ${completed} of ${total}`),
       });
-      saveAs(result.blob, result.fileName);
-      return result.warnings;
-    };
-
-    try {
-      partWarnings.set(label, await download());
-      prepared++;
+      if (result.blob) saveAs(result.blob, result.fileName);
+      for (const row of rows) failures.delete(row);
+      result.failures.forEach((reason, row) => failures.set(row, reason));
+      const retained = failedOnly ? (partWarnings.get(part.label) ?? []) : [];
+      partWarnings.set(part.label, [...retained, ...result.warnings]);
     } catch (error) {
-      if (parts.length === 1) throw error;
-      partWarnings.set(label, [
-        `${label}: ${error instanceof Error ? error.message : "Download failed."}`,
-      ]);
-    }
-    // Browsers may silently suppress later saves. Rebuild on demand instead of
-    // retaining every ZIP blob in memory while the dialog remains open.
-    if (parts.length > 1) {
-      retryParts.push({
-        label,
-        retry: async () => {
-          partWarnings.set(label, await download());
-          return Array.from(partWarnings.values()).flat();
-        },
-      });
+      const reason = error instanceof Error ? error.message : "Download failed.";
+      for (const row of rows) failures.set(row, reason);
+      if (!failedOnly) partWarnings.delete(part.label);
     }
   }
-  const warnings = Array.from(partWarnings.values()).flat();
-  if (!prepared) warnings.unshift("No ZIPs could be prepared. Retry the affected parts below.");
-  return { warnings, retryParts };
+
+  async function downloadAll(failedOnly = false) {
+    for (const index of parts.keys()) await download(index, failedOnly);
+    return summary();
+  }
+
+  function summary(): CompletedDownload {
+    return {
+      requested: submissions.length,
+      exported: submissions.length - failures.size,
+      failures: Array.from(failures, ([row, reason]) => `${row.fileName}: ${reason}`),
+      warnings: Array.from(partWarnings.values()).flat(),
+      retryFailed: failures.size ? () => downloadAll(true) : undefined,
+      // Browsers can silently block later ZIPs. Rebuild each on demand without retaining blobs.
+      retryParts:
+        parts.length > 1
+          ? parts.map(({ label }, index) => ({
+              label,
+              retry: async () => {
+                await download(index);
+                return summary();
+              },
+            }))
+          : [],
+    };
+  }
+  return downloadAll();
 };
