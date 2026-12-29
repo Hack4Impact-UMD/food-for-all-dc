@@ -24,7 +24,6 @@ from firebase_migration_v2 import (
     FirestoreMigration,
     GeocodingQuotaError,
     GeocodingServiceError,
-    CLIENT_DEFAULT_END_DATE,
     MigrationStats,
     _make_json_safe,
     _geocoding_source_from_row,
@@ -52,7 +51,6 @@ class WorkbookSectionTests(TestCase):
         with patch.dict(os.environ), patch("dotenv.load_dotenv"):
             os.environ.pop("ETL_FIREBASE_PROJECT_ID", None)
             self.assertEqual(runpy.run_path(etl_config.__file__)["PROJECT_ID"], "food-for-all-dc-ffa")
-        self.assertEqual(str(CLIENT_DEFAULT_END_DATE), "2027-12-31")
 
     def test_env_file_loaded_before_target_selection_and_shell_wins(self) -> None:
         def load_test_env(path):
@@ -201,10 +199,10 @@ class WorkbookSectionTests(TestCase):
         self.assertFalse(normalized.iloc[0]["_is_saturday_delivery"])
 
     def test_default_end_date_accepts_any_month_and_rejects_unknown_year(self) -> None:
-        self.assertEqual(str(default_end_date_for_workbook("CLIENTS_DEC152026.xlsx")), "2027-12-31")
+        self.assertEqual(str(default_end_date_for_workbook("CLIENTS_DEC152026.xlsx")), "2027-06-30")
         self.assertEqual(
             str(default_end_date_for_workbook("FFA_CLIENT_DATABASE_JAN2027.xlsx")),
-            "2028-12-31",
+            "2028-06-30",
         )
         with self.assertRaisesRegex(ValueError, "workbook year"):
             default_end_date_for_workbook("client-export.xlsx")
@@ -262,6 +260,27 @@ class ClientDetailsTests(TestCase):
             patch.object(FirestoreMigration, "_load_existing_coordinates"),
         ):
             self.migration = FirestoreMigration(None, PROJECT_ID)
+
+    def test_senior_classification_reassigns_one_adult_without_changing_household_size(self):
+        for adults, notes, expected_seniors in [(3, "", 1), (1, "Senior", 1), (0, "", 0)]:
+            with self.subTest(adults=adults):
+                row = {
+                    "Client's Main Vulnerability\n(Classification)": "Senior",
+                    "# Adults": adults,
+                    "# kids": 2,
+                    "Notes": notes,
+                }
+                profile = self.migration.transform_record(row, [])
+                self.assertEqual(profile["adults"], adults - expected_seniors)
+                self.assertEqual(profile["seniors"], expected_seniors)
+                self.assertEqual(profile["total"], adults + 2)
+
+    def test_missing_end_date_uses_june_30_at_eastern_noon(self):
+        from client_dates import normalize_client_dates, to_eastern_noon
+        from datetime import date
+
+        profile = self.migration.transform_record({}, [])
+        self.assertEqual(normalize_client_dates(profile)["endDate"], to_eastern_noon(date(2027, 6, 30)))
 
     def test_restriction_context_and_instructions_survive_transformation(self):
         text = "Low sodium,  avoid X (except Y).\n" + "Keep this qualifier. " * 20 + "End."

@@ -46,7 +46,6 @@ CLIENT_DATABASE_FILE_PATH = os.path.join("ETL", "FFA_CLIENT_DATABASE_DEC2026.xls
 CLIENT_DATABASE_SHEET_NAME = "Current Deliveries"
 SATURDAY_SECTION_MARKER = "SATURDAY CLIENTS BELOW HERE"
 SATURDAY_DELIVERY_ROW_START: Optional[int] = None
-CLIENT_DEFAULT_END_DATE = date(2027, 12, 31)
 DC_WARD_SERVICE_URL = "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Administrative_Other_Boundaries_WebMercator/MapServer/53/query"
 
 
@@ -279,7 +278,10 @@ def default_end_date_for_workbook(file_path: str) -> date:
 			f"{os.path.basename(file_path)}. Use a filename containing a month and "
 			"four-digit year."
 		)
-	return date(int(workbook_year.group(1)) + 1, 12, 31)
+	return date(int(workbook_year.group(1)) + 1, 6, 30)
+
+
+CLIENT_DEFAULT_END_DATE = default_end_date_for_workbook(CLIENT_DATABASE_FILE_PATH)
 
 
 def _get_env_float(name: str, default: float) -> float:
@@ -2079,7 +2081,9 @@ class FirestoreMigration:
 		preferences = _diet_text(row.get("Dietary Preferences"))
 		if preferences:
 			restrictions["dietaryPreferences"] = preferences
-		main_vulnerability = row.get("MainVulnerability") or row.get("Client's Main Vulnerability\n(Classification)", "")
+		main_vulnerability = _clean_name(row.get("MainVulnerability")) or _clean_name(
+			row.get("Client's Main Vulnerability\n(Classification)")
+		)
 		eligibility_database = row.get("Eligibility_database") or row.get("Eligibility", "")
 		unnamed_29 = row.get("Unnamed: 29", "")
 		further_information = row.get("further_information", "")
@@ -2138,7 +2142,7 @@ class FirestoreMigration:
 		except Exception:
 			children_count = 0
 		vuln_fields = [
-			row.get("MainVulnerability", ""),
+			main_vulnerability,
 			row.get("Eligibility_database", ""),
 			row.get("Notes", ""),
 			row.get("Eligibility_referral", ""),

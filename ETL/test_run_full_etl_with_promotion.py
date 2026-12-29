@@ -16,6 +16,26 @@ import promote_temp_referrals_to_referral as referral_promotion
 
 
 class DeleteRouteDataTests(TestCase):
+  def test_google_login_failure_stops_before_route_prompt_or_import(self) -> None:
+    for error in (pipeline.RefreshError("Reauthentication is needed"), pipeline.DefaultCredentialsError()):
+      with (
+        self.subTest(error=type(error).__name__),
+        patch.object(pipeline, "PROJECT_ID", pipeline.PRODUCTION_PROJECT_ID),
+        patch.object(pipeline, "SERVICE_ACCOUNT_PATH", None),
+        patch("etl_config.firebase_admin.get_app") as get_app,
+        patch("etl_config.firebase_admin._apps", {"default": Mock()}),
+        patch("etl_config.firestore.client") as client,
+        patch.object(pipeline, "_prompt_delete_routes") as prompt,
+        patch.object(pipeline.firebase_migration_v2, "main") as migrate,
+      ):
+        get_app.return_value.project_id = pipeline.PRODUCTION_PROJECT_ID
+        get_app.return_value.credential.get_access_token.side_effect = error
+        with self.assertRaisesRegex(SystemExit, "gcloud auth application-default login"):
+          pipeline.main()
+        client.assert_not_called()
+        prompt.assert_not_called()
+        migrate.assert_not_called()
+
   def test_full_run_rejects_wrong_configuration_before_initializing(self) -> None:
     with (
       patch.object(pipeline, "PROJECT_ID", "wrong-project"),
