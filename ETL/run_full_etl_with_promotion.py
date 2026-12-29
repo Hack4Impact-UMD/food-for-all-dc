@@ -47,12 +47,13 @@ from rich import print as rprint
 from rich.panel import Panel
 from rich.console import Console
 from firebase_admin import firestore
+from google.auth.exceptions import DefaultCredentialsError, RefreshError
 
 import firebase_migration_v2
 import prune_temp_referrals_no_contact
 import cleanup_temp_referrals_name_from_org
 import promote_temp_clients_and_referrals
-from etl_config import PROJECT_ID, PRODUCTION_PROJECT_ID, initialize_firebase
+from etl_config import PROJECT_ID, PRODUCTION_PROJECT_ID, SERVICE_ACCOUNT_PATH, initialize_firebase
 
 
 ROUTE_EVENTS_COLLECTION = "events"
@@ -127,7 +128,19 @@ def main() -> None:
 
   if PROJECT_ID != PRODUCTION_PROJECT_ID:
     raise RuntimeError(f"Full ETL requires {PRODUCTION_PROJECT_ID}; configured project is {PROJECT_ID!r}.")
-  db = initialize_firebase()
+  if not SERVICE_ACCOUNT_PATH:
+    rprint("[cyan]Checking Google Cloud login...[/cyan]")
+  try:
+    db = initialize_firebase(SERVICE_ACCOUNT_PATH, verify_login=True)
+  except (DefaultCredentialsError, RefreshError) as error:
+    if SERVICE_ACCOUNT_PATH:
+      raise
+    raise SystemExit(
+      "ETL stopped: Google Cloud credentials are missing or could not be refreshed.\n"
+      "Run this command in PowerShell:\n\n"
+      "    gcloud auth application-default login\n\n"
+      "Complete the browser login with your authorized account, then rerun the ETL."
+    ) from error
   if db.project != PRODUCTION_PROJECT_ID:
     raise RuntimeError(f"Full ETL requires {PRODUCTION_PROJECT_ID}; Firestore client targets {db.project!r}.")
   delete_routes = _prompt_delete_routes(console)

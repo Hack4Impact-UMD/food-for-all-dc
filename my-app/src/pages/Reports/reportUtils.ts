@@ -506,7 +506,10 @@ export const buildSummaryReportData = ({
       demographics["New Adults"].value += firstInPeriodSnapshot.adults;
       demographics["New Children"].value += firstInPeriodSnapshot.children;
 
-      if (firstInPeriodSnapshot.adults === 1 && firstInPeriodSnapshot.children > 0) {
+      if (
+        firstInPeriodSnapshot.adults + firstInPeriodSnapshot.seniors === 1 &&
+        firstInPeriodSnapshot.children > 0
+      ) {
         demographics["New Single Parents"].value += 1;
       }
 

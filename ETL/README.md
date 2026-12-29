@@ -55,6 +55,7 @@ The ETL target is centralized in `ETL/etl_config.py`:
 
 - Default Firebase project: `food-for-all-dc-ffa`
 - Default credentials: Google Application Default Credentials
+- The full ETL checks your Google login before the route-data prompt. If credentials are missing or need reauthentication, run `gcloud auth application-default login`, complete the browser login, and rerun the ETL.
 - Optional service account override: `ETL_FIREBASE_SERVICE_ACCOUNT_PATH`
 - The ETL reads `my-app/.env` before selecting the Firebase target and credentials. Shell variables take precedence.
 
@@ -357,7 +358,7 @@ npm run etl
 - Set `GEOCODING_FORCE_REFRESH=1` for a run when valid-but-wrong cached coordinates must be rechecked against Google
 - Master/client tags are cleaned to `Saturday Delivery` and `TEFAPOnFile`
 - Reports still count `HFA` (Healthy Food Access) and `FAM` (Food as Medicine) by client tag. Both counts will be zero after a full replacement because neither tag is imported. This does not mean no clients received those services.
-- Add-only files can use any filename if all selected rows have valid end dates. Otherwise include the month and year (e.g. `DEC152026`); the fallback is December 31 of the following year.
+- Add-only files can use any filename if all selected rows have valid end dates. Otherwise include the month and year (e.g. `DEC152026`); full and add-only imports default missing end dates to June 30 of the following year (`06/30/2027` for a 2026 workbook).
 - Unmatched and out-of-area addresses import without coordinates and appear in the full ETL failed geocoding report. Quota and service errors still stop the import.
 - Deleting `events` and `clusters` is optional and requires the exact confirmation phrase `DELETE FULL ETL ROUTE DATA`; blank or any other response preserves them and continues the ETL
 - Always backup `client-profile2`, `referral`, the `tags` metadata document, `events`, and `clusters` before promoting
@@ -398,6 +399,7 @@ fails rather than guessing if either expected marker is missing.
 | `Phone` | `phone` (or `email` if value contains `@`) |
 | `Ethnicity` or `Race/Ethnicity` or `Race` | `ethnicity` |
 | `# Adults` or `Adults_database` | `adults` (adjusted when senior logic applies) |
+| Column W: `Client's Main Vulnerability (Classification)` | `Senior` or `Elderly` reclassifies one existing adult as a senior without changing household size. Notes can also identify a senior, but multiple matches never count a second senior. Missing or zero adult counts with senior indicators are flagged for review. |
 | `# kids` or `kids` or `# Children` | `children` |
 | Derived from adults/children/seniors | `total`, `seniors`, `headOfHousehold` |
 | `Frequency` | `deliveryFreq`, `recurrence` |

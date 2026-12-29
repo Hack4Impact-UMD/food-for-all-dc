@@ -44,9 +44,9 @@ GEOCODING_RECOVERED_AFTER_RETRY = 0
 GEOCODING_FAILED_AFTER_RETRIES = 0
 CLIENT_DATABASE_FILE_PATH = os.path.join("ETL", "FFA_CLIENT_DATABASE_DEC2026.xlsx")
 CLIENT_DATABASE_SHEET_NAME = "Current Deliveries"
+VULNERABILITY_HEADER = "Client's Main Vulnerability\n(Classification)"
 SATURDAY_SECTION_MARKER = "SATURDAY CLIENTS BELOW HERE"
 SATURDAY_DELIVERY_ROW_START: Optional[int] = None
-CLIENT_DEFAULT_END_DATE = date(2027, 12, 31)
 DC_WARD_SERVICE_URL = "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Administrative_Other_Boundaries_WebMercator/MapServer/53/query"
 
 
@@ -92,6 +92,8 @@ def normalize_client_database_dataframe(
 			rename_map[column_name] = "EndDate"
 		elif compact_normalized == "tefapfy27":
 			rename_map[column_name] = "TEFAP_FY27"
+		elif compact_normalized == "clientsmainvulnerabilityclassification":
+			rename_map[column_name] = VULNERABILITY_HEADER
 	if rename_map:
 		df = df.rename(columns=rename_map)
 	df = df.loc[:, ~df.columns.duplicated()]
@@ -279,7 +281,10 @@ def default_end_date_for_workbook(file_path: str) -> date:
 			f"{os.path.basename(file_path)}. Use a filename containing a month and "
 			"four-digit year."
 		)
-	return date(int(workbook_year.group(1)) + 1, 12, 31)
+	return date(int(workbook_year.group(1)) + 1, 6, 30)
+
+
+CLIENT_DEFAULT_END_DATE = default_end_date_for_workbook(CLIENT_DATABASE_FILE_PATH)
 
 
 def _get_env_float(name: str, default: float) -> float:
@@ -558,6 +563,14 @@ def _coordinate_lookup_key(address: Any, city: Any, state: Any, zip_code: Any = 
 	return " ".join(part for part in parts if part)
 
 
+def _mentions_senior(value: Any) -> bool:
+	text = re.sub(
+		r"\b(?:not|no|non)[\s-]+(?:(?:a|an|the)\s+)?(?:seniors?|elderly)\b",
+		"", str(value), flags=re.IGNORECASE,
+	)
+	return bool(re.search(r"\b(?:seniors?|elderly)\b", text, re.IGNORECASE))
+
+
 def _clean_name(value: Any) -> str:
 	if pd.isna(value):
 		return ""
@@ -758,7 +771,7 @@ class FirestoreMigration:
 			"headOfHousehold": "Adult"
 		}
         
-		if not age_group_str or not str(age_group_str).strip():
+		if adults_count <= 0 or not age_group_str or not str(age_group_str).strip():
 			return result
         
 		age_group = str(age_group_str).strip().lower()
@@ -766,7 +779,7 @@ class FirestoreMigration:
 		# Check for senior indicators (65+)
 		senior_patterns = [
 			"65+", "65 +", "65 plus", "65 - 74", "75+", "75 +", "80+", "80 +",
-			"65 + years", "65+ years", "senior", "elderly"
+			"65 + years", "65+ years"
 		]
         
 		# Check for explicit age ranges starting at 65 or higher
@@ -792,7 +805,7 @@ class FirestoreMigration:
 				return result
         
 		# Check for senior keyword patterns
-		if any(pattern in age_group for pattern in senior_patterns):
+		if _mentions_senior(age_group) or any(pattern in age_group for pattern in senior_patterns):
 			result["adults"] = max(0, adults_count - 1)
 			result["seniors"] = 1
 			result["headOfHousehold"] = "Senior"
@@ -2079,7 +2092,8 @@ class FirestoreMigration:
 		preferences = _diet_text(row.get("Dietary Preferences"))
 		if preferences:
 			restrictions["dietaryPreferences"] = preferences
-		main_vulnerability = row.get("MainVulnerability") or row.get("Client's Main Vulnerability\n(Classification)", "")
+		classification = _clean_name(row.get(VULNERABILITY_HEADER))
+		main_vulnerability = _clean_name(row.get("MainVulnerability")) or classification
 		eligibility_database = row.get("Eligibility_database") or row.get("Eligibility", "")
 		unnamed_29 = row.get("Unnamed: 29", "")
 		further_information = row.get("further_information", "")
@@ -2129,9 +2143,12 @@ class FirestoreMigration:
 		children_raw = row.get("kids") if row.get("kids") is not None else row.get("# kids")
 		if children_raw in (None, ""):
 			children_raw = row.get("# Children")
-		try:
-			adults_count = int(adults_raw) if adults_raw not in (None, "") else 0
-		except Exception:
+		adults_text = _clean_name(adults_raw)
+		if re.fullmatch(r"\d+(?:\.0+)?", adults_text):
+			adults_count = int(adults_text.split(".")[0])
+		else:
+			if adults_text:
+				logger.warning("Review client %s: invalid adult count", doc_id)
 			adults_count = 0
 		try:
 			children_count = int(children_raw) if children_raw not in (None, "") else 0
@@ -2145,9 +2162,14 @@ class FirestoreMigration:
 			row.get("further_information", ""),
 			row.get("STATUS_WITH_DATE", "")
 		]
-		if any("senior" in str(val).lower() for val in vuln_fields) and adults_count > 0:
+		has_senior = classification.casefold() in {"senior", "elderly"} or any(
+			_mentions_senior(value) for value in vuln_fields
+		)
+		if has_senior and not adults_count:
+			logger.warning("Review client %s: senior indicated but no adult to reclassify", doc_id)
+		if has_senior and adults_count > 0:
 			age_group_data = {
-				"adults": max(0, adults_count - 1),
+				"adults": adults_count - 1,
 				"seniors": 1,
 				"headOfHousehold": "Senior"
 			}

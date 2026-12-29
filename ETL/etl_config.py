@@ -16,6 +16,8 @@ SERVICE_ACCOUNT_PATH: Optional[str] = (
 
 def initialize_firebase(
     service_account_path: Optional[str] = SERVICE_ACCOUNT_PATH,
+    *,
+    verify_login: bool = False,
 ) -> firestore.Client:
     """Initialize Firestore for the configured ETL target."""
     if firebase_admin._apps:
@@ -32,4 +34,7 @@ def initialize_firebase(
             else credentials.ApplicationDefault()
         )
         firebase_admin.initialize_app(credential, {"projectId": PROJECT_ID})
+    if verify_login and not service_account_path:
+        # Surface reauthentication errors before Firestore starts retrying RPCs.
+        firebase_admin.get_app().credential.get_access_token()
     return firestore.client()
