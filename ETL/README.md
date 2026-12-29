@@ -399,7 +399,7 @@ fails rather than guessing if either expected marker is missing.
 | `Phone` | `phone` (or `email` if value contains `@`) |
 | `Ethnicity` or `Race/Ethnicity` or `Race` | `ethnicity` |
 | `# Adults` or `Adults_database` | `adults` (adjusted when senior logic applies) |
-| Column W: `Client's Main Vulnerability (Classification)` | `Senior` reclassifies one existing adult as a senior without changing household size. A matching note does not count a second senior. |
+| Column W: `Client's Main Vulnerability (Classification)` | `Senior` or `Elderly` reclassifies one existing adult as a senior without changing household size. Notes can also identify a senior, but multiple matches never count a second senior. Missing or zero adult counts with senior indicators are flagged for review. |
 | `# kids` or `kids` or `# Children` | `children` |
 | Derived from adults/children/seniors | `total`, `seniors`, `headOfHousehold` |
 | `Frequency` | `deliveryFreq`, `recurrence` |

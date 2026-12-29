@@ -74,7 +74,7 @@ describe("start-date-based new client reporting", () => {
     expect(data.Demographics["New Adults"].value).toBe(1);
     expect(data.Demographics["New Children"].value).toBe(2);
     expect(data.Demographics["New Seniors"].value).toBe(1);
-    expect(data.Demographics["New Single Parents"].value).toBe(1);
+    expect(data.Demographics["New Single Parents"].value).toBe(0);
     expect(data.Referrals["New Client Referrals"].value).toBe(1);
     expect(data.Referrals["New Referral Sources"].value).toBe(1);
     expect(usedLegacySnapshotFallback).toBe(false);
@@ -87,6 +87,19 @@ describe("start-date-based new client reporting", () => {
         startDate: "2026-07-16",
       }],
     });
+  });
+
+  it("counts a lone senior with children as a single adult household", () => {
+    const { data } = buildSummaryReportData({
+      clients: [makeClient("new", "07/16/2026")],
+      servedEvents: [{
+        ...makeDelivery("new"),
+        householdSnapshot: { adults: 0, children: 2, seniors: 1, total: 3 },
+      }],
+      start,
+      end,
+    });
+    expect(data.Demographics["New Single Parents"].value).toBe(1);
   });
 
   it.each([

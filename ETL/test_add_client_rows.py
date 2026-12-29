@@ -275,6 +275,29 @@ class ClientDetailsTests(TestCase):
                 self.assertEqual(profile["seniors"], expected_seniors)
                 self.assertEqual(profile["total"], adults + 2)
 
+    def test_senior_labels_and_notes_with_decimal_adult_counts(self):
+        for label, notes, expected in [
+            ("Elderly", "", 1),
+            ("", "Lives with an elderly parent", 1),
+            ("Senior", "Elderly client", 1),
+            ("Not a senior", "Not elderly", 0),
+            ("", "Not a senior", 0),
+            ("", "Seniority", 0),
+        ]:
+            with self.subTest(label=label, notes=notes):
+                frame = pd.DataFrame([{
+                    "Client's Main Vulnerability (Classification) ": label,
+                    "# Adults": "2.0",
+                    "Notes": notes,
+                }])
+                row = normalize_client_database_dataframe(
+                    frame, require_saturday_marker=False, require_tefap_fy27=False
+                ).iloc[0].to_dict()
+                profile = self.migration.transform_record(row, [])
+                self.assertEqual(profile["seniors"], expected)
+                self.assertEqual(profile["adults"], 2 - expected)
+                self.assertEqual(profile["total"], 2)
+
     def test_missing_end_date_uses_june_30_at_eastern_noon(self):
         from client_dates import normalize_client_dates, to_eastern_noon
         from datetime import date
