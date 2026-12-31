@@ -188,8 +188,8 @@ export const BASE_SUMMARY_REPORT: SummaryData = {
 // incrementHfaDeliveryCount and incrementGenericTagCounts, which count different clients.
 export const SUMMARY_SECTION_DESCRIPTIONS: Partial<Record<string, string>> = {
   "HFA (Healthy Food Access)":
-    "HFA-tagged clients with at least one delivery on the calendar in this date range, not counting missed deliveries. Each client is counted once. The HFA number under Tags can differ: it counts clients active on the last day, with or without a delivery.",
-  Tags: "Clients active on the last day of this date range, with or without a delivery, counted under each of their current tags. The HFA section above counts only clients with a non-missed delivery, so its number can differ.",
+    "Clients currently tagged HFA with at least one delivery on the calendar in this date range, not counting missed deliveries. Each client is counted once. The HFA number under Tags can differ: it counts clients active on the last day, with or without a delivery.",
+  Tags: "Clients active on the last day of this date range, with or without a delivery, counted under each of their current tags. The HFA section above counts clients with a non-missed delivery in the date range, even if they were not active on the last day, so its number can be higher or lower.",
 };
 
 export const createEmptySummaryReport = (): SummaryData =>
