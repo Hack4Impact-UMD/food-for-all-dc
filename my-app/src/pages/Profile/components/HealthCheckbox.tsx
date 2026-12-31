@@ -32,11 +32,19 @@ const checkboxStyles = {
 const textFieldStyles = {
   width: "100%",
   "& .MuiOutlinedInput-root": {
+    padding: 0,
     "&.Mui-focused fieldset": {
       borderColor: "var(--color-primary)",
       border: "2px solid var(--color-primary)",
       boxShadow: "0 0 8px rgba(37, 126, 104, 0.4), 0 0 16px rgba(37, 126, 104, 0.2)",
     },
+  },
+  // Match the box of the single-line inputs, whose global styles exclude multiline ones. The global
+  // 56px min-height must go: MUI's hidden measuring copy inherits it, padding out short values.
+  "& .MuiInputBase-inputMultiline": {
+    minHeight: "0 !important",
+    padding: "16px 14px",
+    border: "1px solid var(--color-border-light)",
   },
 };
 
@@ -85,6 +93,7 @@ const HealthCheckbox: React.FC<HealthCheckboxProps> = ({
               placeholder={placeholder}
               variant="outlined"
               size="small"
+              multiline
               sx={textFieldStyles}
             />
           ) : (
@@ -94,6 +103,7 @@ const HealthCheckbox: React.FC<HealthCheckboxProps> = ({
                 fontWeight: 600,
                 textAlign: "left",
                 width: "100%",
+                whiteSpace: "pre-wrap",
                 overflowWrap: "anywhere",
               }}
             >
