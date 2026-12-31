@@ -43,7 +43,7 @@ const textFieldStyles = {
   // 56px min-height must go: MUI's hidden measuring copy inherits it, padding out short values.
   "& .MuiInputBase-inputMultiline": {
     minHeight: "0 !important",
-    padding: "16px 14px",
+    padding: "16px 14px 16px 12px",
     border: "1px solid var(--color-border-light)",
   },
 };

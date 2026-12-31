@@ -3,13 +3,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import Profile from "../../../pages/Profile/Profile";
-import { deliveryDate } from "../../../utils/deliveryDate";
 
 const mockGetDoc = jest.fn();
 const mockGetDocs = jest.fn();
 const mockSetDoc = jest.fn();
-
-const today = deliveryDate.today();
 
 const savedProfile = {
   uid: "client-1",
@@ -32,8 +29,8 @@ const savedProfile = {
   gender: "Female",
   ethnicity: "Other",
   language: "English",
-  startDate: today.minus({ months: 6 }).toFormat("MM/dd/yyyy"),
-  endDate: today.plus({ years: 1 }).toFormat("MM/dd/yyyy"),
+  startDate: "01/01/2020",
+  endDate: "01/01/2021",
   recurrence: "Weekly",
   tags: [],
   ward: "Ward 2",
@@ -77,7 +74,6 @@ jest.mock("../../../auth/firebaseConfig", () => ({
   auth: { currentUser: { getIdToken: async () => "test-token" } },
   db: {},
 }));
-jest.mock("../../../config/apiKeys", () => ({ googleMapsApiKey: "test-google-maps-key" }));
 jest.mock("../../../auth/AuthProvider", () => ({
   useAuth: () => ({
     user: { uid: "staff-user", email: "staff@example.com" },
@@ -109,9 +105,6 @@ jest.mock("../../../services/delivery-service", () => {
   const DeliveryService = { getInstance: () => instance };
   return { __esModule: true, default: DeliveryService, DeliveryService };
 });
-jest.mock("../../../utils/deliveryEventEmitter", () => ({
-  deliveryEventEmitter: { subscribe: () => () => undefined },
-}));
 jest.mock("../../../pages/Calendar/components/useLimits", () => ({ useLimits: () => [] }));
 jest.mock("../../../components/CaseWorkerManagementModal", () => () => null);
 jest.mock("../../../pages/Calendar/components/AddDeliveryDialog", () => () => null);
@@ -125,7 +118,6 @@ jest.mock("../../../pages/Profile/Tags/TagManager", () => () => null);
 
 describe("Health Conditions 'Other' text boxes", () => {
   const originalFetch = global.fetch;
-  const originalGoogle = window.google;
 
   beforeEach(() => {
     mockGetDoc.mockReset();
@@ -144,18 +136,6 @@ describe("Health Conditions 'Other' text boxes", () => {
       forEach: () => undefined,
     }));
     mockSetDoc.mockImplementation(async () => undefined);
-    window.google = {
-      maps: {
-        places: {
-          Autocomplete: class {
-            addListener() {
-              return { remove: () => undefined };
-            }
-          },
-        },
-        event: { clearInstanceListeners: () => undefined },
-      },
-    } as any;
     global.fetch = jest.fn(async (input: any) => {
       const url = String(input);
       if (url.includes("profile-fields.json"))
@@ -171,7 +151,6 @@ describe("Health Conditions 'Other' text boxes", () => {
 
   afterEach(() => {
     global.fetch = originalFetch;
-    window.google = originalGoogle;
   });
 
   // Behavior contract: a multiline field reports type "textarea", not "text", so each handler must
