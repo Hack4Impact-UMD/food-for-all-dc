@@ -91,13 +91,13 @@ describe("SummaryReport", () => {
     const hfaRegion = await screen.findByRole("region", { name: "HFA (Healthy Food Access)" });
     expect(within(hfaRegion).getByText("0")).toBeTruthy();
     expect(
-      within(hfaRegion).getByText(/at least one delivery .* that was not marked missed/)
+      within(hfaRegion).getByText(/at least one delivery .* not counting missed deliveries/)
     ).toBeTruthy();
 
     const tagsRegion = await screen.findByRole("region", { name: "Tags" });
     expect(within(tagsRegion).getByText("1")).toBeTruthy();
     expect(
-      within(tagsRegion).getByText(/active on the last day .* whether or not they had a delivery/)
+      within(tagsRegion).getByText(/active on the last day .* with or without a delivery/)
     ).toBeTruthy();
   });
 
