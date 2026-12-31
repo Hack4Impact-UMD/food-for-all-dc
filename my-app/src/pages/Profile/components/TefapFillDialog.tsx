@@ -94,6 +94,9 @@ interface TefapFillDialogProps {
 
 const STEPS = ["Choose form", "Fill in", "Review & save"];
 
+/** Save failures tell staff what to do next, so leave time to read them. */
+const NOTIFICATION_MS = 10000;
+
 export const buildFilledFileName = (
   client: Pick<ClientProfile, "firstName" | "lastName">,
   formName: string,
@@ -196,6 +199,8 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
 
   useEffect(
     () => () => {
+      // A save still running must report its result as a notification, not in this dialog.
+      saveAttempt.current += 1;
       if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
     },
     []
@@ -289,8 +294,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
   );
 
   const finishArchive = useCallback(
-    async (submission: TefapSubmission, download: boolean) => {
-      const attempt = saveAttempt.current;
+    async (submission: TefapSubmission, download: boolean, attempt: number) => {
       setArchiveError(undefined);
       const zip = download ? handleDownload(submission) : undefined;
       try {
@@ -299,7 +303,10 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
         const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
         const message = error instanceof Error ? error.message : "Check the Drive connection.";
         if (attempt !== saveAttempt.current) {
-          showWarning(`TEFAP form saved, but archiving to Drive failed. ${message}`);
+          showWarning(
+            `TEFAP form saved, but archiving to Drive failed. ${message}`,
+            NOTIFICATION_MS
+          );
           return;
         }
         setArchiveError({
@@ -329,7 +336,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
     try {
       let submission = recorded;
       if (submission && profileSaved) {
-        await finishArchive(submission, false);
+        await finishArchive(submission, false, attempt);
         return;
       }
       if (!submission) {
@@ -348,7 +355,10 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
           );
           setRecorded(submission);
         } catch (error) {
-          showError(error instanceof Error ? error.message : "Failed to save the TEFAP form.");
+          showError(
+            error instanceof Error ? error.message : "Failed to save the TEFAP form.",
+            NOTIFICATION_MS
+          );
           return;
         }
       }
@@ -379,7 +389,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
       setProfileSaved(true);
       showSuccess("TEFAP form saved.");
       onSubmitted(certExpiresOn);
-      await finishArchive(submission, true);
+      await finishArchive(submission, true, attempt);
     } finally {
       if (attempt === saveAttempt.current) setSaving(false);
     }

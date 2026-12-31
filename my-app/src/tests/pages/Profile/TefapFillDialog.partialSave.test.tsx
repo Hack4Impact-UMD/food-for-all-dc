@@ -17,6 +17,7 @@ const mockFill = jest.fn<Promise<{ bytes: Uint8Array; warnings: string[] }>, unk
 const mockUpdateClient = jest.fn<Promise<void>, unknown[]>();
 const mockShowError = jest.fn();
 const mockShowSuccess = jest.fn();
+const mockShowWarning = jest.fn();
 
 const mockForm: TefapForm = {
   id: "form-1",
@@ -101,7 +102,11 @@ jest.mock("../../../auth/AuthProvider", () => ({
 }));
 
 jest.mock("../../../components/NotificationProvider", () => ({
-  useNotifications: () => ({ showError: mockShowError, showSuccess: mockShowSuccess }),
+  useNotifications: () => ({
+    showError: mockShowError,
+    showSuccess: mockShowSuccess,
+    showWarning: mockShowWarning,
+  }),
 }));
 
 jest.mock("../../../services/client-service", () => ({
@@ -305,6 +310,44 @@ describe("TefapFillDialog partial save", () => {
     await pending;
     await screen.findByText("TEFAP 2026");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["archiving", mockArchive],
+    ["still saving", mockUpdateClient],
+  ])("warns about an archive failure after browser Back while %s", async (_stage, pending) => {
+    let settle!: () => void;
+    const paused = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    if (pending === mockUpdateClient) mockUpdateClient.mockReturnValueOnce(paused);
+    mockArchive.mockImplementationOnce(async () => {
+      if (pending === mockArchive) await paused;
+      throw new Error("Drive is unavailable.");
+    });
+    // The app runs in StrictMode, which also runs each effect's cleanup on mount.
+    const { unmount } = render(
+      <React.StrictMode>
+        <TefapFillDialog
+          open
+          clientId="c1"
+          client={client}
+          onClose={onClose}
+          onSubmitted={onSubmitted}
+        />
+      </React.StrictMode>
+    );
+    await reachReviewStep("4");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(pending).toHaveBeenCalled());
+    unmount();
+    settle();
+    await waitFor(() =>
+      expect(mockShowWarning).toHaveBeenCalledWith(
+        "TEFAP form saved, but archiving to Drive failed. Drive is unavailable.",
+        10000
+      )
+    );
   });
 
   it("requires an expiry before saving and explains permanent archive failures", async () => {
