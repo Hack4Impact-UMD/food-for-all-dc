@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Table from "./Table";
 import { SummaryData } from "../../types/reports-types";
+import { SUMMARY_SECTION_DESCRIPTIONS } from "./reportUtils";
 
 interface ReportDataProps {
   data: SummaryData;
@@ -134,7 +135,20 @@ export default function ReportTables({ data, loading }: ReportDataProps) {
                 <p>Select a timeframe and click &quot;Generate&quot; to see results</p>
               </Box>
             ) : (
-              <Table data={toReportFieldsArray(name)} />
+              <>
+                {SUMMARY_SECTION_DESCRIPTIONS[name] && (
+                  <Typography
+                    sx={{
+                      color: "var(--color-text-primary)",
+                      fontSize: "var(--font-size-base)",
+                      padding: "var(--spacing-sm)",
+                    }}
+                  >
+                    {SUMMARY_SECTION_DESCRIPTIONS[name]}
+                  </Typography>
+                )}
+                <Table data={toReportFieldsArray(name)} />
+              </>
             )}
           </AccordionDetails>
         </Accordion>
