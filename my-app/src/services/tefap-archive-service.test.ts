@@ -34,7 +34,8 @@ describe("archiveSubmission errors", () => {
     fail();
     expect(await failure()).toMatchObject({
       code: "functions/internal",
-      message: "The archive service did not respond. Check your internet connection.",
+      message:
+        "The archive service could not finish. Check your internet connection and try again.",
     });
   });
 

@@ -15,6 +15,7 @@ const mockZip = jest.fn<Promise<void>, unknown[]>();
 const mockHistory = jest.fn<Promise<TefapSubmission[]>, unknown[]>();
 const mockFill = jest.fn<Promise<{ bytes: Uint8Array; warnings: string[] }>, unknown[]>();
 const mockUpdateClient = jest.fn<Promise<void>, unknown[]>();
+const mockDefaultExpiry = jest.fn<string, unknown[]>();
 const mockShowError = jest.fn();
 const mockShowSuccess = jest.fn();
 const mockShowWarning = jest.fn();
@@ -170,7 +171,7 @@ jest.mock("../../../services/tefap-form-service", () => ({
 }));
 
 jest.mock("../../../services/tefap-submission-service", () => ({
-  defaultCertExpiry: () => "2027-01-01",
+  defaultCertExpiry: () => mockDefaultExpiry(),
   tefapSubmissionService: {
     listForClient: () => mockHistory(),
     createSubmission: (...args: unknown[]) => mockCreateSubmission(...args),
@@ -219,6 +220,7 @@ describe("TefapFillDialog partial save", () => {
     jest.clearAllMocks();
     URL.createObjectURL = jest.fn(() => "blob:preview");
     URL.revokeObjectURL = jest.fn();
+    mockDefaultExpiry.mockReturnValue("2099-09-30");
     mockCreateSubmission.mockResolvedValue(saved);
     mockFill.mockResolvedValue({ bytes: new Uint8Array([1, 2, 3]), warnings: [] });
     mockArchive.mockResolvedValue(undefined);
@@ -290,7 +292,7 @@ describe("TefapFillDialog partial save", () => {
     expect(mockUpdateClient).toHaveBeenCalledTimes(2);
     expect(mockUpdateClient).toHaveBeenLastCalledWith("c1", {
       tefapCert: true,
-      tefapCertDate: "2027-01-01",
+      tefapCertDate: "2099-09-30",
       tefapSubmissionId: saved.id,
     });
   });
@@ -348,6 +350,15 @@ describe("TefapFillDialog partial save", () => {
         10000
       )
     );
+  });
+
+  it("does not offer an expired template's own date as the default", async () => {
+    mockDefaultExpiry.mockReturnValue("2020-09-30");
+    renderDialog();
+    await reachReviewStep("4");
+
+    expect(screen.getByLabelText(/Certification valid until/)).toHaveProperty("value", "");
+    expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
   });
 
   it("requires an expiry before saving and explains permanent archive failures", async () => {

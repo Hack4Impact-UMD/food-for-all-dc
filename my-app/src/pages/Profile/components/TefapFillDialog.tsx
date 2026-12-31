@@ -226,7 +226,9 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
         setLoading(false);
       }
 
-      setCertExpiresOn(defaultCertExpiry(form));
+      // An expired template's own date would replace last year's form, so make staff enter one.
+      const expiry = defaultCertExpiry(form);
+      setCertExpiresOn(isTefapCertValid(expiry) ? expiry : "");
       setIssues([]);
       setStep(1);
     },
@@ -381,7 +383,8 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
         showError(
           "The TEFAP form was saved, but the client's certification date could not be " +
             `updated: ${error instanceof Error ? error.message : "unknown error"}. ` +
-            "Press Retry - the form will not be recorded twice, and its answers are now locked."
+            "Press Retry - the form will not be recorded twice, and its answers are now locked.",
+          NOTIFICATION_MS
         );
         return;
       }

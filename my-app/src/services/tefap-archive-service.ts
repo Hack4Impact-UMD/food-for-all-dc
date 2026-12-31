@@ -14,7 +14,7 @@ function archiveErrorMessage(error: unknown) {
   if (code === "functions/unauthenticated") return "Your session has expired. Sign in again.";
   // Without a reply from the server, Firebase's message is just the code, such as "internal".
   if (!message || code === `functions/${message.toLowerCase()}`) {
-    return "The archive service did not respond. Check your internet connection.";
+    return "The archive service could not finish. Check your internet connection and try again.";
   }
   return message;
 }
