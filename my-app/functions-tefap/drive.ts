@@ -15,8 +15,8 @@ export function isRefreshVersion(name: unknown): name is string {
 const scope = "https://www.googleapis.com/auth/drive.file";
 type Request = (path: string, options?: RequestInit) => Promise<Response>;
 
-function driveError(httpStatus?: number) {
-  if (httpStatus === 429 || (httpStatus && httpStatus >= 500)) {
+function driveError(httpStatus?: number, rateLimited = httpStatus === 429) {
+  if (rateLimited || (httpStatus && httpStatus >= 500)) {
     return new HttpsError(
       "unavailable",
       "Google Drive is temporarily unavailable. Retry shortly.",
@@ -27,6 +27,18 @@ function driveError(httpStatus?: number) {
     "failed-precondition",
     "Drive verification failed. Check the private folder and reconnect as its owner.",
     httpStatus ? { httpStatus } : undefined
+  );
+}
+
+// Drive sends some rate limits as 403, which otherwise means a permission problem.
+async function responseError(response: Response) {
+  if (response.status !== 403) return driveError(response.status);
+  const body = await response.json().catch(() => undefined);
+  const errors: unknown = body?.error?.errors;
+  return driveError(
+    403,
+    Array.isArray(errors) &&
+      errors.some((e) => ["rateLimitExceeded", "userRateLimitExceeded"].includes(e?.reason))
   );
 }
 
@@ -92,13 +104,13 @@ export async function verifyFolder(request: Request) {
   const result = await request(
     `drive/v3/files/${folderId}?fields=name,mimeType,ownedByMe,shared,trashed,permissions(type,role),capabilities(canAddChildren)`
   );
-  if (!result.ok) throw driveError(result.status);
+  if (!result.ok) throw await responseError(result);
   checkFolder(await result.json());
 }
 
 export async function generateId(request: Request): Promise<string> {
   const result = await request("drive/v3/files/generateIds?count=1&space=drive");
-  if (!result.ok) throw driveError(result.status);
+  if (!result.ok) throw await responseError(result);
   const id = (await result.json()).ids?.[0];
   if (!id) throw driveError();
   return id;
@@ -132,7 +144,7 @@ export async function uploadOnce(
   const fields = "parents,appProperties,trashed,shared,ownedByMe,mimeType,headRevisionId";
   const path = `drive/v3/files/${id}?fields=${fields}`;
   const readFile = async (response: Response) => {
-    if (!response.ok) throw driveError(response.status);
+    if (!response.ok) throw await responseError(response);
     const file = await response.json();
     if (
       !file.ownedByMe ||
@@ -182,7 +194,7 @@ export async function uploadOnce(
   const obsolete: string[] = [];
   do {
     const response = await request(`${revisions}?fields=nextPageToken,revisions(id)${token}`);
-    if (!response.ok) throw driveError(response.status);
+    if (!response.ok) throw await responseError(response);
     const page = await response.json();
     for (const entry of page.revisions) {
       if (entry.id !== file.headRevisionId) obsolete.push(entry.id);
@@ -192,7 +204,7 @@ export async function uploadOnce(
   for (const old of obsolete) {
     await beforeWrite?.("DELETE");
     const removed = await request(`${revisions}/${encodeURIComponent(old)}`, { method: "DELETE" });
-    if (!removed.ok && removed.status !== 404) throw driveError(removed.status);
+    if (!removed.ok && removed.status !== 404) throw await responseError(removed);
   }
 }
 
@@ -210,5 +222,5 @@ export async function testFolder(request: Request) {
     await doc.save()
   );
   const result = await request(`drive/v3/files/${id}`, { method: "DELETE" });
-  if (!result.ok) throw driveError(result.status);
+  if (!result.ok) throw await responseError(result);
 }

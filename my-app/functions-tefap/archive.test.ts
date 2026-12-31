@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PDFDocument } from "pdf-lib";
-import { archiveFilename, checkFolder, isRefreshVersion, uploadOnce } from "./drive";
+import { archiveFilename, checkFolder, isRefreshVersion, uploadOnce, verifyFolder } from "./drive";
 import { archiveRequiresAdmin, renderSubmission, staffRole, templatePath } from "./archive";
 import type { TefapForm, TefapSubmission } from "../src/types/tefap-types";
 
@@ -171,6 +171,34 @@ test("Drive throttling and service failures are retryable, unlike permission err
       {
         code: status === 403 ? "failed-precondition" : "unavailable",
         details: { httpStatus: status },
+      }
+    );
+  }
+});
+
+test("Drive rate limits sent as 403 are retryable without exposing the response", async () => {
+  const consumed = Response.json({}, { status: 403 });
+  await consumed.text();
+  const forbidden = (error: unknown) => Response.json({ error }, { status: 403 });
+  for (const [response, code] of [
+    [forbidden({ errors: [{ reason: "rateLimitExceeded" }] }), "unavailable"],
+    [forbidden({ errors: [{ reason: "userRateLimitExceeded" }] }), "unavailable"],
+    [forbidden({ errors: [{ reason: "insufficientFilePermissions" }] }), "failed-precondition"],
+    [forbidden({ errors: "rateLimitExceeded" }), "failed-precondition"],
+    [forbidden("access_denied"), "failed-precondition"],
+    [Response.json(null, { status: 403 }), "failed-precondition"],
+    [new Response("<html>", { status: 403 }), "failed-precondition"],
+    [consumed, "failed-precondition"],
+  ] as const) {
+    await assert.rejects(
+      verifyFolder(async () => response),
+      {
+        code,
+        message:
+          code === "unavailable"
+            ? "Google Drive is temporarily unavailable. Retry shortly."
+            : /^Drive verification failed/,
+        details: { httpStatus: 403 },
       }
     );
   }
