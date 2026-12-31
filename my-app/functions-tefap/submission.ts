@@ -47,7 +47,7 @@ export async function saveSubmission(db: Firestore, uid: string, input: Input) {
     if (certExpiresOn > `${year}-09-30` && certExpiresOn > (form.effectiveTo || "")) {
       throw new HttpsError(
         "failed-precondition",
-        "Not saved: this certification date is past the template's fiscal year. Check the date, or ask an admin to update the template's expiry date under Upload TEFAP Forms."
+        "Not saved: this certification date is past the template's fiscal year. Check the date, or ask an admin to update the template's expiry date to the end of the new fiscal year under Upload TEFAP Forms."
       );
     }
     const versions = await tx.get(forms.where("storagePath", "==", path));

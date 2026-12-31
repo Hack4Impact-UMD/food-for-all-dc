@@ -64,7 +64,7 @@ const saved = () =>
     .map(([, data]) => [data.templateYear, data.certExpiresOn, data.values[0].value]);
 const outdatedTemplate = {
   code: "failed-precondition",
-  message: /update the template's expiry date/,
+  message: /update the template's expiry date to the end of the new fiscal year/,
 };
 
 beforeEach(() => {

@@ -16,6 +16,7 @@ const mockHistory = jest.fn<Promise<TefapSubmission[]>, unknown[]>();
 const mockFill = jest.fn<Promise<{ bytes: Uint8Array; warnings: string[] }>, unknown[]>();
 const mockUpdateClient = jest.fn<Promise<void>, unknown[]>();
 const mockDefaultExpiry = jest.fn<string, unknown[]>();
+const mockListForms = jest.fn<TefapForm[], unknown[]>();
 const mockShowError = jest.fn();
 const mockShowSuccess = jest.fn();
 const mockShowWarning = jest.fn();
@@ -164,7 +165,7 @@ jest.mock("../../../pages/Profile/components/TefapPdfForm", () => ({
 
 jest.mock("../../../services/tefap-form-service", () => ({
   tefapFormService: {
-    listForms: async () => [mockForm],
+    listForms: async () => mockListForms(),
     getForm: async () => mockForm,
     getTemplateBytes: async () => new Uint8Array([0]),
   },
@@ -221,6 +222,7 @@ describe("TefapFillDialog partial save", () => {
     URL.createObjectURL = jest.fn(() => "blob:preview");
     URL.revokeObjectURL = jest.fn();
     mockDefaultExpiry.mockReturnValue("2099-09-30");
+    mockListForms.mockReturnValue([mockForm]);
     mockCreateSubmission.mockResolvedValue(saved);
     mockFill.mockResolvedValue({ bytes: new Uint8Array([1, 2, 3]), warnings: [] });
     mockArchive.mockResolvedValue(undefined);
@@ -352,10 +354,39 @@ describe("TefapFillDialog partial save", () => {
     );
   });
 
-  it("does not offer an expired template's own date as the default", async () => {
-    mockDefaultExpiry.mockReturnValue("2020-09-30");
-    renderDialog();
+  it("tells staff who left mid-save to complete the form again when the profile write fails", async () => {
+    let fail!: (error: Error) => void;
+    mockUpdateClient.mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        fail = reject;
+      })
+    );
+    const { unmount } = renderDialog();
     await reachReviewStep("4");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mockUpdateClient).toHaveBeenCalled());
+    unmount();
+    fail(new Error("offline"));
+    await waitFor(() =>
+      expect(mockShowError).toHaveBeenCalledWith(
+        expect.stringMatching(/offline\. Open the client's profile and complete the form again\.$/),
+        10000
+      )
+    );
+  });
+
+  it("warns that a template has expired and does not offer its date as the default", async () => {
+    mockDefaultExpiry.mockReturnValue("2020-09-30");
+    mockListForms.mockReturnValue([{ ...mockForm, effectiveTo: "2020-09-30" }]);
+    renderDialog();
+    fireEvent.click(await screen.findByText("TEFAP 2026"));
+    await screen.findByText(/This template expired 09\/30\/2020.*an admin must first update/);
+    fireEvent.change(await screen.findByLabelText(/Household size/, {}, { timeout: 3000 }), {
+      target: { value: "4" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    await screen.findByRole("button", { name: "Save" });
+    expect(screen.getByText(/This template expired/)).toBeTruthy();
 
     expect(screen.getByLabelText(/Certification valid until/)).toHaveProperty("value", "");
     expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);

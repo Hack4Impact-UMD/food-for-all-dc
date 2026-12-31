@@ -206,6 +206,9 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
     []
   );
 
+  const templateExpired =
+    !!selectedForm?.effectiveTo && !isTefapCertValid(selectedForm.effectiveTo);
+
   const handleChooseForm = useCallback(
     async (form: TefapForm) => {
       setLoading(true);
@@ -383,7 +386,9 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
         showError(
           "The TEFAP form was saved, but the client's certification date could not be " +
             `updated: ${error instanceof Error ? error.message : "unknown error"}. ` +
-            "Press Retry - the form will not be recorded twice, and its answers are now locked.",
+            (attempt === saveAttempt.current
+              ? "Press Retry - the form will not be recorded twice, and its answers are now locked."
+              : "Open the client's profile and complete the form again."),
           NOTIFICATION_MS
         );
         return;
@@ -466,6 +471,14 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
           <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}>
             <CircularProgress size={28} />
           </Box>
+        )}
+
+        {step > 0 && templateExpired && !recorded && !loading && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            This template expired {deliveryDate.toDisplayString(selectedForm.effectiveTo)}. To renew
+            a client, an admin must first update its expiry date under Upload TEFAP Forms. Enter a
+            past date only to correct last year&apos;s form.
+          </Alert>
         )}
 
         {step === 0 && !loading && (
@@ -644,9 +657,11 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
                   helperText={
                     !certExpiresOn
                       ? "Enter a certification expiry date before saving."
-                      : selectedForm.effectiveTo
-                        ? "Defaults to this form's expiry date"
-                        : "Defaults to Sept 30, the end of the fiscal year"
+                      : templateExpired
+                        ? undefined
+                        : selectedForm.effectiveTo
+                          ? "Defaults to this form's expiry date"
+                          : "Defaults to Sept 30, the end of the fiscal year"
                   }
                 />
                 <Stack direction="row" spacing={1} alignItems="center">
