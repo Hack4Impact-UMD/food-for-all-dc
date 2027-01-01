@@ -15,7 +15,11 @@ import {
   isReportExportDisabled,
 } from "../../utils/reportExport";
 import { CsvExportError, CsvRow } from "../../utils/csvExport";
-import { buildSummaryReportData, createEmptySummaryReport } from "./reportUtils";
+import {
+  buildSummaryReportData,
+  createEmptySummaryReport,
+  SUMMARY_SECTION_DESCRIPTIONS,
+} from "./reportUtils";
 import {
   loadAllReportClients,
   loadInclusiveReportEvents,
@@ -73,7 +77,7 @@ const SummaryReport: React.FC = () => {
     Object.entries(data).forEach(([section, fields]) => {
       csvData.push({
         Section: section,
-        Metric: "",
+        Metric: SUMMARY_SECTION_DESCRIPTIONS[section] ?? "",
         Value: "",
       });
 

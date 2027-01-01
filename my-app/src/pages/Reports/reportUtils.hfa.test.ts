@@ -75,4 +75,32 @@ describe("buildSummaryReportData HFA delivery metric", () => {
       "Clients Receiving Food (Unduplicated)": { value: 3, isFullRow: true },
     });
   });
+
+  it("counts served clients under HFA and clients active on the last day under Tags", () => {
+    const startDate = "2026-06-01";
+    const activeServed = { ...createHfaClient("active-served"), startDate };
+    const activeMissedOnly = { ...createHfaClient("active-missed-only"), startDate };
+    const activeWithoutDelivery = { ...createHfaClient("active-without-delivery"), startDate };
+    const servedThenEnded = {
+      ...createHfaClient("served-then-ended"),
+      startDate,
+      endDate: "2026-08-30",
+    };
+
+    const { data } = buildSummaryReportData({
+      clients: [activeServed, activeMissedOnly, activeWithoutDelivery, servedThenEnded],
+      servedEvents: [
+        createDelivery("delivery-1", activeServed.uid),
+        createDelivery("delivery-2", activeMissedOnly.uid, "Missed"),
+        createDelivery("delivery-3", servedThenEnded.uid),
+      ],
+      start: DateTime.fromISO("2026-08-01").startOf("day"),
+      end: DateTime.fromISO("2026-08-31").endOf("day"),
+    });
+
+    expect(data["HFA (Healthy Food Access)"]["Clients Receiving Food (Unduplicated)"].value).toBe(
+      2
+    );
+    expect(data.Tags.HFA.value).toBe(3);
+  });
 });

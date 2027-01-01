@@ -9,7 +9,9 @@ import {
   loadFirstDeliveriesByClientIds,
   loadInclusiveReportEvents,
 } from "./reportDataLoader";
+import { SUMMARY_SECTION_DESCRIPTIONS } from "./reportUtils";
 
+const mockDownloadCsv = jest.fn();
 const mockShowError = jest.fn();
 const mockShowSuccess = jest.fn();
 const mockShowWarning = jest.fn();
@@ -20,6 +22,10 @@ jest.mock("../../components/NotificationProvider", () => ({
     showSuccess: mockShowSuccess,
     showWarning: mockShowWarning,
   }),
+}));
+
+jest.mock("../../utils/csvExport", () => ({
+  downloadCsv: (...args: unknown[]) => mockDownloadCsv(...args),
 }));
 
 jest.mock("./reportDataLoader", () => {
@@ -73,5 +79,42 @@ describe("SummaryReport", () => {
     const tagsRegion = await screen.findByRole("region", { name: "Tags" });
     expect(within(tagsRegion).getByText("HFA")).toBeTruthy();
     expect(within(tagsRegion).getByText("1")).toBeTruthy();
+  });
+
+  it("explains in both sections why the HFA and HFA tag numbers differ", async () => {
+    render(<SummaryReport />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    fireEvent.click(await screen.findByRole("button", { name: "HFA (Healthy Food Access)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tags" }));
+
+    const hfaRegion = await screen.findByRole("region", { name: "HFA (Healthy Food Access)" });
+    expect(within(hfaRegion).getByText("0")).toBeTruthy();
+    expect(
+      within(hfaRegion).getByText(/at least one delivery .* not counting missed deliveries/)
+    ).toBeTruthy();
+
+    const tagsRegion = await screen.findByRole("region", { name: "Tags" });
+    expect(within(tagsRegion).getByText("1")).toBeTruthy();
+    expect(
+      within(tagsRegion).getByText(/active on the last day .* with or without a delivery/)
+    ).toBeTruthy();
+  });
+
+  it("includes the explanations in the CSV export", async () => {
+    render(<SummaryReport />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await screen.findByRole("button", { name: "Tags" });
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+
+    expect(mockDownloadCsv).toHaveBeenCalledTimes(1);
+    const rows = mockDownloadCsv.mock.calls[0][0];
+    ["HFA (Healthy Food Access)", "Tags"].forEach((section) => {
+      const description = SUMMARY_SECTION_DESCRIPTIONS[section];
+      expect(description).toBeTruthy();
+      expect(rows).toContainEqual({ Section: section, Metric: description, Value: "" });
+    });
+    expect(rows).toContainEqual({ Section: "Basic Output", Metric: "", Value: "" });
   });
 });
