@@ -2,6 +2,7 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import * as basicInfoForm from "./components/BasicInfoForm";
 import Profile, {
   extractLeadingHouseNumber,
   isDuplicateClient,
@@ -39,6 +40,7 @@ const savedProfile = {
   dob: "",
   deliveryFreq: "",
   phone: "202-555-0100",
+  phoneType: "Cell",
   alternativePhone: "",
   adults: 1,
   children: 0,
@@ -831,6 +833,49 @@ describe("Profile address autocomplete lifecycle", () => {
     ).toBe("NW");
   });
 
+  it("saves both real phone selectors and keeps a classification through a corrected typo", async () => {
+    const actual = jest.requireActual("./components/BasicInfoForm") as typeof basicInfoForm;
+    jest.spyOn(basicInfoForm, "default").mockImplementation(actual.default);
+    render(
+      <MemoryRouter initialEntries={["/profile/client-1"]}>
+        <Routes>
+          <Route path="/profile/:clientId" element={<Profile />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await screen.findByText("100 Main Street NW");
+    fireEvent.click(screen.getAllByTestId("EditIcon")[0].closest("button")!);
+    const primary = await screen.findByRole("textbox", { name: "phone" });
+    const primaryType = screen.getByLabelText("Primary phone type");
+    const alternative = screen.getByRole("textbox", { name: "alternativePhone" });
+    const alternativeType = screen.getByLabelText("Alternative phone type");
+
+    fireEvent.change(primary, { target: { value: "202-555-01009" } });
+    fireEvent.change(primary, { target: { value: "(202) 555-0100" } });
+    expect(primaryType).toHaveProperty("value", "Cell");
+    fireEvent.change(primaryType, { target: { value: "Landline" } });
+    fireEvent.change(alternative, { target: { value: "202-555-012" } });
+    expect(alternativeType).toHaveProperty("disabled", true);
+    fireEvent.change(alternative, { target: { value: "202-555-0123" } });
+    expect(alternativeType).toHaveProperty("disabled", false);
+    fireEvent.change(alternativeType, { target: { value: "Cell" } });
+    fireEvent.change(alternative, { target: { value: "202-555-012" } });
+    fireEvent.change(alternative, { target: { value: "202-555-0123" } });
+
+    fireEvent.click(screen.getAllByRole("button", { name: "save" })[0]);
+    await waitFor(() => expect(mockSetDoc).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        phone: "(202) 555-0100",
+        phoneType: "Landline",
+        alternativePhone: "(202) 555-0123",
+        alternativePhoneType: "Cell",
+      }),
+      { merge: true }
+    ));
+  });
+
   it("formats profile phone numbers when saving while accepting allowed input formats", async () => {
     render(
       <MemoryRouter
@@ -846,6 +891,9 @@ describe("Profile address autocomplete lifecycle", () => {
 
     fireEvent.click(screen.getAllByTestId("EditIcon")[0].closest("button")!);
     fireEvent.change(await screen.findByRole("textbox", { name: "phone" }), {
+      target: { name: "phone", value: "202.555.010" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "phone" }), {
       target: { name: "phone", value: "202.555.0101" },
     });
     fireEvent.change(screen.getByRole("textbox", { name: "alternativePhone" }), {
@@ -859,6 +907,7 @@ describe("Profile address autocomplete lifecycle", () => {
         expect.anything(),
         expect.objectContaining({
           phone: "(202) 555-0101",
+          phoneType: "Unknown",
           alternativePhone: "(202) 555-0102",
         }),
         { merge: true }

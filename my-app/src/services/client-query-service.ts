@@ -14,6 +14,7 @@ import { COLLECTIONS, CollectionKey, getFieldDef, QueryFilter } from "../types/q
 import { mapClientDocToSpreadsheetBaseRow } from "./client-service";
 import { deliveryDate } from "../utils/deliveryDate";
 import { isTefapCertValid } from "../utils/tefapCert";
+import { phoneTypeLabel } from "../utils/clientPhone";
 import { formatDateMask, normalizeAssignedTime, normalizePhoneNumber } from "../utils/queryToolFormatting";
 
 export interface ClientQueryResult {
@@ -179,6 +180,13 @@ const matchesComputedFilter = (
   filter: QueryFilter
 ): boolean => {
   const fieldDef = getFieldDef(collectionKey, filter.field);
+
+  if (
+    collectionKey === "clients" &&
+    ["phoneType", "alternativePhoneType", "hasCellPhone", "landlineOnly", "hasUnknownPhoneType"].includes(filter.field)
+  ) {
+    return matchesDirectFilter(collectionKey, row, filter);
+  }
 
   if (fieldDef?.type === "timestamp") {
     const actual = deliveryDate.tryToISODateString(getRowFieldValue(row, filter.field) as any);
@@ -377,8 +385,16 @@ const isIndexRequiredError = (error: unknown): boolean => {
 
 const mapRawDocToRow = (collectionKey: CollectionKey, id: string, raw: any): RowData => {
   if (collectionKey === "clients") {
+    const phoneType = phoneTypeLabel(raw.phone, raw.phoneType);
+    const alternativePhoneType = phoneTypeLabel(raw.alternativePhone, raw.alternativePhoneType);
+    const types = [phoneType, alternativePhoneType].filter(Boolean);
     return {
       ...mapClientDocToSpreadsheetBaseRow(id, raw),
+      phoneType: phoneType || undefined,
+      alternativePhoneType: alternativePhoneType || undefined,
+      hasCellPhone: types.includes("Cell"),
+      landlineOnly: types.length > 0 && types.every((type) => type === "Landline"),
+      hasUnknownPhoneType: types.includes("Unknown"),
       tefapCert: isTefapCertValid(raw.tefapCertDate),
       city: raw.city ?? "",
       state: raw.state ?? "",

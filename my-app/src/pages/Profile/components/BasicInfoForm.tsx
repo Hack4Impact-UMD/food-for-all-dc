@@ -10,12 +10,16 @@ import {
   FilterOptionsState,
 } from "@mui/material";
 import InfoIcon from "@mui/icons-material/Info";
+import { PhoneBadge } from "../../../components/ClientPhone";
 import { ClientProfile } from "../../../types";
 import { ClientProfileKey, InputType } from "../types";
 import { CaseWorker } from "../../../types";
 import { formatPhoneNumber } from "../../../utils";
+import { formatPhoneNumberForSave } from "../../../utils/format";
+import { phoneTypeFor, phoneTypes } from "../../../utils/clientPhone";
 
 export interface BasicInfoFormProps {
+  onPhoneTypeChange: React.ChangeEventHandler<HTMLSelectElement>;
   clientProfile: ClientProfile;
   isEditing: boolean;
   errors: { [key: string]: string };
@@ -45,7 +49,51 @@ export const filterReferralEntityOptions = (
   );
 };
 
+const PhoneActions = ({
+  field, clientProfile, isEditing, onPhoneTypeChange,
+}: Pick<BasicInfoFormProps, "clientProfile" | "isEditing" | "onPhoneTypeChange"> & {
+  field: "phone" | "alternativePhone";
+}) => {
+  const phone = String(clientProfile[field] ?? "");
+  const typeField = field === "phone" ? "phoneType" : "alternativePhoneType";
+  const label = field === "phone" ? "Primary" : "Alternative";
+  const type = phoneTypeFor(phone, clientProfile[typeField]);
+  if (isEditing) {
+    return (
+      <Box component="label" sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+        Phone type
+        <Box
+          component="select"
+          name={typeField}
+          aria-label={`${label} phone type`}
+          value={type}
+          disabled={!formatPhoneNumberForSave(phone)}
+          onChange={onPhoneTypeChange}
+          sx={{ font: "inherit", p: 0.75, border: 1, borderColor: "divider", borderRadius: 1 }}
+        >
+          {phoneTypes.map((option) => <option key={option}>{option}</option>)}
+        </Box>
+      </Box>
+    );
+  }
+  if (!phone.trim()) return null;
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "inline-flex",
+        marginTop: "-12px",
+        // The Info icon's circle fills 20 of its 24 viewBox units.
+        "--phone-badge-size": "calc(20px * 20 / 24)",
+      }}
+    >
+      <PhoneBadge phone={phone} phoneType={type} label={label} />
+    </Box>
+  );
+};
+
 const BasicInfoForm: React.FC<BasicInfoFormProps> = ({
+  onPhoneTypeChange,
   clientProfile,
   isEditing,
   errors,
@@ -246,8 +294,10 @@ const BasicInfoForm: React.FC<BasicInfoFormProps> = ({
               }}
             />
           </Tooltip>
+          {!isEditing && <PhoneActions field="phone" {...{ clientProfile, isEditing, onPhoneTypeChange }} />}
         </Box>
         {renderField("phone", "text")}
+        {isEditing && <PhoneActions field="phone" {...{ clientProfile, isEditing, onPhoneTypeChange }} />}
         {errors.phone && (
           <Typography color="error" variant="body2" sx={{ fontSize: "0.75rem", mt: 0.5 }}>
             {errors.phone}
@@ -284,8 +334,10 @@ const BasicInfoForm: React.FC<BasicInfoFormProps> = ({
               }}
             />
           </Tooltip>
+          {!isEditing && <PhoneActions field="alternativePhone" {...{ clientProfile, isEditing, onPhoneTypeChange }} />}
         </Box>
         {renderField("alternativePhone", "text")}
+        {isEditing && <PhoneActions field="alternativePhone" {...{ clientProfile, isEditing, onPhoneTypeChange }} />}
         {errors.alternativePhone && (
           <Typography color="error" variant="body2" sx={{ fontSize: "0.75rem", mt: 0.5 }}>
             {errors.alternativePhone}

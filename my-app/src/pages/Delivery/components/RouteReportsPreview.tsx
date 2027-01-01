@@ -4,6 +4,7 @@ import PrintIcon from "@mui/icons-material/Print";
 import { Alert, Box, Button, IconButton, Typography } from "@mui/material";
 import { formatAddressWithQuadrantAndUnit } from "../../../utils/addressFormat";
 import { buildHouseholdSnapshot } from "../../../utils/householdSnapshot";
+import { displayClientPhone } from "../../../utils/clientPhone";
 import { isNewClientForDeliveryWeek } from "../../../utils/newClientWeek";
 import { DriverRouteReport, RouteReportData, RouteReportDelivery } from "../utils/routeReportData";
 import RouteOverviewMap from "./RouteOverviewMap";
@@ -122,7 +123,7 @@ const RouteDeliveryCard = ({
           </div>
           <p>{formatDeliveryAddress(delivery) || "Address unavailable"}</p>
           {cityLine ? <p>{cityLine}</p> : null}
-          {delivery.phone?.trim() ? <p>Phone: {delivery.phone.trim()}</p> : null}
+          {delivery.phone?.trim() ? <p>Phone: {displayClientPhone(delivery.phone, delivery.phoneType)}</p> : null}
           <p className="route-report-household">
             Household: Adults {household.adults} | Seniors {household.seniors} | Children {household.children}
           </p>

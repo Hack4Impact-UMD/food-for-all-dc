@@ -54,6 +54,7 @@ const loadHandler = () => {
       quadrant: 'NW',
       ward: '1',
       phone: '202-555-0100',
+      phoneType: 'Cell',
       adults: 1,
       children: 2,
       seniors: 0,
@@ -163,6 +164,7 @@ test('exports the saved frontend route assignment from current collections', asy
 
   const csv = Buffer.from(sentMessages[0].attachments[0].content, 'base64').toString('utf8');
   assert.match(csv, /"Leave at door, ring bell"/);
+  assert.match(csv, /202-555-0100,Cell,/);
   assert.match(csv, /\[halal\] ALLERGIES:peanuts/);
   assert.match(csv, /,03\/15\/2026,2026-07-20,4,11:30$/m);
 });

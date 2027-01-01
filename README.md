@@ -79,6 +79,24 @@ The system handles client intake, delivery scheduling, route optimization, and r
 
 ---
 
+## Client phones and Google Voice
+
+In profile edit mode, set each number to **Cell**, **Landline**, or **Unknown**.
+Existing numbers default to Unknown. Enter a valid number before selecting its
+type. Replacing it resets its type; correcting a typo back to the same number
+preserves it. Calendar cards and printed routes label only confirmed types.
+The circles on profiles and in the client and delivery spreadsheets' Phone
+columns show **L** for landline or **U** for unknown.
+For valid cell numbers, the green phone icon opens Google Voice in a new tab.
+Google Voice uses the browser's first Google account. Check that it is the FFA account
+and verify the number before messaging. Messages stay in Google Voice.
+
+In the Clients Query Tool, **Has Confirmed Cell Phone = No** includes clients
+with no known cell on either number. **Landline Only** requires at least one
+number and all listed numbers confirmed as landlines. **Has Unknown Phone Type**
+identifies listed numbers still needing confirmation. Phone types do not change
+DoorDash phone values or send messages automatically.
+
 ## TEFAP downloads and private archive
 
 Active Admin, Manager and Client Intake users can open **Download TEFAP Forms**.

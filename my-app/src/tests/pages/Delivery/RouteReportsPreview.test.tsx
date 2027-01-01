@@ -22,6 +22,7 @@ const makeReport = (deliveryCount: number): DriverRouteReport => ({
     lastName: index === 0 ? "Baldwin" : "Example",
     address: index === 1 ? "" : `${index + 1} Example Street SE`,
     phone: index === 1 ? "" : "202-555-1234",
+    phoneType: index === 0 ? "Landline" : undefined,
     deliveryDetails: {
       deliveryInstructions:
         index === 0 ? "Please call prior to delivery. ".repeat(20) : "",
@@ -88,6 +89,8 @@ describe("RouteReportsPreview", () => {
     expect(screen.getAllByText("Saturday, August 22, 2026")).toHaveLength(2);
     expect(screen.getByText("9:00 AM")).toBeTruthy();
     expect(screen.getByText("Tina Baldwin - 9:00 AM")).toBeTruthy();
+    expect(screen.getByText("Phone: 202-555-1234 (Landline)")).toBeTruthy();
+    expect(screen.getAllByText("Phone: 202-555-1234")).toHaveLength(9);
     expect(screen.queryByText("1. Tina Baldwin - 9:00 AM")).toBeNull();
     expect(screen.getAllByLabelText("Completion checkbox")).toHaveLength(11);
     expect(screen.getByText("Address unavailable")).toBeTruthy();

@@ -1,4 +1,5 @@
 import "./Spreadsheet.css";
+import { ClientPhoneCell } from "../ClientPhone";
 import { auth } from "../../auth/firebaseConfig";
 import { TableSortLabel, Icon, Tooltip } from "@mui/material";
 import {
@@ -199,6 +200,7 @@ function getCustomColumnDisplay(
   tagColors: TagColorMap
 ): React.ReactNode {
   if (!propertyKey || propertyKey === "none") return "";
+  if (propertyKey === "phone") return <ClientPhoneCell phone={row.phone} phoneType={row.phoneType} />;
   if (propertyKey === "referralEntity" && row.referralEntity) {
     const entity = row.referralEntity;
     const name = entity?.name || "";
@@ -348,6 +350,8 @@ const SpreadsheetRowContent = memo(
                   </span>
                 );
               })()
+            ) : field.key === "phone" ? (
+              <ClientPhoneCell phone={row.phone} phoneType={row.phoneType} />
             ) : field.compute ? (
               field.key === "lastDeliveryDate" && !row.deliverySummaryReady ? (
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1, color: "text.secondary" }}>
@@ -581,6 +585,9 @@ const Spreadsheet: React.FC = () => {
               lastName: client.lastName || "",
               email: client.email || "",
               phone: client.phone || "",
+              phoneType: client.phoneType,
+              alternativePhone: client.alternativePhone,
+              alternativePhoneType: client.alternativePhoneType,
               houseNumber: 0,
               address: client.address || "",
               address2: client.address2 || "",

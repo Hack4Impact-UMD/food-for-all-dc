@@ -1,4 +1,5 @@
 import { DeliveryDetails, DietaryRestrictions } from "../../../types";
+import type { PhoneType } from "../../../types/client-types";
 
 export interface RowData {
   id: string;
@@ -7,6 +8,7 @@ export interface RowData {
   lastName: string;
   address: string;
   phone: string;
+  phoneType?: PhoneType;
   tags?: string[];
   ward?: string;
   clusterID?: string;

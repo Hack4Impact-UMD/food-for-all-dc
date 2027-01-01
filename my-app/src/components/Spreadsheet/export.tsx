@@ -1,4 +1,6 @@
 import { CsvRow, downloadCsv } from "../../utils/csvExport";
+import type { PhoneType } from "../../types/client-types";
+import { phoneTypeLabel } from "../../utils/clientPhone";
 import { getNestedValue } from "../../utils/misc";
 import { formatDietaryRestrictionsForExport } from "../../utils/exportFormatters";
 import { deliveryDate } from "../../utils/deliveryDate";
@@ -11,6 +13,9 @@ export interface RowData {
   lastName: string;
   email?: string;
   phone?: string;
+  phoneType?: PhoneType;
+  alternativePhone?: string;
+  alternativePhoneType?: PhoneType;
   houseNumber?: number;
   address: string;
   address2?: string;
@@ -193,6 +198,7 @@ export const exportQueryResults = (
       Address: row.address,
       "Address 2": row.address2 || "",
       Phone: row.phone ?? "",
+      "Phone Type": phoneTypeLabel(row.phone, row.phoneType),
       "Delivery Instructions": row.deliveryDetails?.deliveryInstructions || "None",
       "Dietary Restrictions": formatDietaryRestrictionsForExport(
         row.deliveryDetails?.dietaryRestrictions
@@ -235,6 +241,9 @@ export const buildAllClientsExportRows = (rows: RowData[]): CsvRow[] =>
       UID: row.uid,
       Name: `${row.lastName}, ${row.firstName}`,
       Phone: row.phone ?? "",
+      "Phone Type": phoneTypeLabel(row.phone, row.phoneType),
+      "Alternative Phone": row.alternativePhone ?? "",
+      "Alternative Phone Type": phoneTypeLabel(row.alternativePhone, row.alternativePhoneType),
       Address: row.address,
       "Address 2": row.address2 || "",
       "House Number": row.houseNumber ?? "",

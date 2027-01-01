@@ -212,6 +212,8 @@ describe("ClientQueryTool", () => {
           id: "client-1",
           uid: "client-1",
           clientName: "Test Client",
+          alternativePhone: "2025550101",
+          alternativePhoneType: "Landline",
         } as unknown as ClientQueryResult["rows"][number],
       ],
     });
@@ -227,6 +229,8 @@ describe("ClientQueryTool", () => {
     fireEvent.click(screen.getByRole("button", { name: /Run Query/i }));
 
     expect(await screen.findByText(/Results \(1\)/i)).toBeTruthy();
+    expect(screen.getByText("(202) 555-0101")).toBeTruthy();
+    expect(screen.getByText("Landline")).toBeTruthy();
     const reservedScrollbarRow = screen.getByLabelText("Horizontal results scrollbar");
     const mirrorScrollbar = screen.getByTestId("horizontal-results-scrollbar");
     expect(reservedScrollbarRow.closest("thead")).not.toBeNull();

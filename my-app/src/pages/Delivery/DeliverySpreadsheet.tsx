@@ -1,4 +1,5 @@
 import { RowData as DeliveryRowData } from "./types/deliveryTypes";
+import { ClientPhoneCell } from "../../components/ClientPhone";
 import { Driver } from "../../types/calendar-types";
 import { useCustomColumns, allowedPropertyKeys } from "../../hooks/useCustomColumns";
 import { clientService } from "../../services/client-service";
@@ -3939,7 +3940,9 @@ const DeliverySpreadsheet: React.FC = () => {
                           padding: "10px",
                         }}
                       >
-                        {col.propertyKey !== "none"
+                        {col.propertyKey === "phone" ? (
+                          <ClientPhoneCell phone={row.phone} phoneType={row.phoneType} />
+                        ) : col.propertyKey !== "none"
                           ? col.propertyKey === "address"
                             ? `${formatAddressWithQuadrantAndUnit(row.address, row.quadrant, row.address2)}${row.zipCode ? " " + row.zipCode : ""}`.trim()
                             : col.propertyKey === "deliveryDetails.dietaryRestrictions" ||

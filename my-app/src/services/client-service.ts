@@ -1,4 +1,5 @@
 import { auth, db } from "../auth/firebaseConfig";
+import { phoneTypeFor } from "../utils/clientPhone";
 import { ClientProfile } from "../types";
 import type { RowData } from "../components/Spreadsheet/export";
 import { LatLngTuple } from "leaflet";
@@ -89,7 +90,9 @@ export const mapClientDocToSpreadsheetBaseRow = (docId: string, raw: any): RowDa
     lastName: raw.lastName || "",
     email: raw.email || "",
     alternativePhone: raw.alternativePhone || "",
+    alternativePhoneType: phoneTypeFor(raw.alternativePhone, raw.alternativePhoneType),
     phone: raw.phone || "",
+    phoneType: phoneTypeFor(raw.phone, raw.phoneType),
     houseNumber: raw.houseNumber || 0,
     address: raw.address || "",
     address2: raw.address2 || "",
@@ -247,7 +250,9 @@ class ClientService {
             dob: raw.dob || "",
             deliveryFreq: raw.deliveryFreq || "",
             phone: raw.phone || "",
+            phoneType: phoneTypeFor(raw.phone, raw.phoneType),
             alternativePhone: raw.alternativePhone || "",
+            alternativePhoneType: phoneTypeFor(raw.alternativePhone, raw.alternativePhoneType),
             adults: raw.adults || 0,
             children: raw.children || 0,
             total: raw.total || 0,

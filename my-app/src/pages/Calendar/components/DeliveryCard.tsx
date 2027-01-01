@@ -7,6 +7,8 @@ import { DateLimit, DeliveryEvent } from "../../../types/calendar-types";
 import styles from "./DeliveryCard.module.css";
 import DeliveryRecurrenceDisplay from "./DeliveryRecurrenceDisplay";
 import { getClientStatusPresentation } from "../../../utils/clientStatus";
+import { displayClientPhone } from "../../../utils/clientPhone";
+import { formatPhoneNumber } from "../../../utils/format";
 
 interface DeliveryCardProps {
   event: DeliveryEvent;
@@ -23,15 +25,6 @@ const DeliveryCard: React.FC<DeliveryCardProps> = React.memo(function DeliveryCa
   weeklyLimits,
   dailyLimits,
 }) {
-  const formatPhoneNumber = (phone: string): string => {
-    const cleaned = ("" + phone).replace(/\D/g, "");
-    const match = cleaned.match(/^(\d{3})(\d{3})(\d{4})$/);
-    if (match) {
-      return `(${match[1]})-${match[2]}-${match[3]}`;
-    }
-    return phone;
-  };
-
   const trueRestrictions = Object.entries(client?.deliveryDetails?.dietaryRestrictions || {})
     .filter(([key, value]) => value === true)
     .map(([key]) =>
@@ -107,7 +100,7 @@ const DeliveryCard: React.FC<DeliveryCardProps> = React.memo(function DeliveryCa
         {[
           {
             key: "phone",
-            value: client?.phone ? formatPhoneNumber(client.phone) : "N/A",
+            value: displayClientPhone(formatPhoneNumber(client?.phone || ""), client?.phoneType),
           },
           {
             key: "address",
