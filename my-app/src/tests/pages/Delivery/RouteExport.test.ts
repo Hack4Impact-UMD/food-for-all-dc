@@ -14,6 +14,7 @@ describe("route spreadsheet export", () => {
       lastName: "Example",
       address: "123 Example St",
       phone: "202-555-0100",
+      phoneType: "Landline",
       tefapCertDate: "2026-07-01",
       startDate: "2020-01-01",
       deliveryDetails: {
@@ -45,6 +46,7 @@ describe("route spreadsheet export", () => {
       "quadrant",
       "ward",
       "phone",
+      "phoneType",
       "adults",
       "children",
       "seniors",
@@ -56,6 +58,8 @@ describe("route spreadsheet export", () => {
       "time",
       "newClient",
     ]);
+    expect(csvRow.phone).toBe("202-555-0100");
+    expect(csvRow.phoneType).toBe("Landline");
     expect(csvRow.tefap).toBe("2026-07-01");
     expect(csvRow).not.toHaveProperty("startDate");
 
@@ -67,6 +71,7 @@ describe("route spreadsheet export", () => {
       "QUADRANT",
       "WARD",
       "PHONE",
+      "PHONE TYPE",
       "ADULTS",
       "CHILDREN",
       "SENIORS",

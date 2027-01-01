@@ -1,4 +1,5 @@
 import { saveAs } from "file-saver";
+import { phoneTypeLabel } from "../../utils/clientPhone";
 import Papa from "papaparse";
 import { Cluster } from "./DeliverySpreadsheet";
 import { RowData } from "./types/deliveryTypes";
@@ -258,6 +259,7 @@ export const buildRouteCsvRow = (row: RowData, timeLabel: string, deliveryDate: 
     quadrant: rowData.quadrant || "",
     ward: row.ward || "",
     phone: row.phone || "",
+    phoneType: phoneTypeLabel(row.phone, row.phoneType),
     adults: rowData.adults ?? 0,
     children: rowData.children ?? 0,
     seniors: rowData.seniors ?? 0,

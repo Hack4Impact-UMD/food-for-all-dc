@@ -91,6 +91,7 @@ import {
 import { buildClientAuditMetadata, buildClientAuditWriteMetadata } from "../../utils/clientAudit";
 import { removeTagMetadataIfUnused } from "./Tags/tagPersistence";
 import { formatPhoneNumberForSave, normalizePhoneInput } from "../../utils/format";
+import { phoneTypeFor } from "../../utils/clientPhone";
 
 const ADDRESS_DIRECTION_ABBREVIATIONS: Record<string, string> = {
   northeast: "NE",
@@ -986,10 +987,17 @@ const Profile = () => {
       }));
     } else if (name === "phone" || name === "alternativePhone") {
       const normalizedValue = normalizePhoneInput(value);
-      setClientProfile((prevState) => ({
-        ...prevState,
-        [name]: normalizedValue,
-      }));
+      setClientProfile((prevState) => {
+        const typeField = name === "phone" ? "phoneType" : "alternativePhoneType";
+        const previous = formatPhoneNumberForSave(prevState[name] || "");
+        return {
+          ...prevState,
+          [name]: normalizedValue,
+          [typeField]: previous && previous === formatPhoneNumberForSave(normalizedValue)
+            ? prevState[typeField]
+            : "Unknown",
+        };
+      });
       setErrors((previousErrors) => {
         const newErrors = { ...previousErrors };
         const phoneError = getProfilePhoneError(normalizedValue, name === "phone");
@@ -1366,7 +1374,9 @@ const Profile = () => {
         tefapCert: isTefapCertValid(normalizedTefapCertDate),
         tefapCertDate: normalizedTefapCertDate,
         phone: normalizedPhone,
+        phoneType: phoneTypeFor(normalizedPhone, cleanedProfile.phoneType),
         alternativePhone: normalizedAlternativePhone,
+        alternativePhoneType: phoneTypeFor(normalizedAlternativePhone, cleanedProfile.alternativePhoneType),
         famStartDate: convertDateForSave(cleanedProfile.famStartDate),
         startDate: normalizedStartDate,
         endDate: normalizedEndDate,
@@ -3244,6 +3254,7 @@ const Profile = () => {
 
             {/* Place Refactored Form Components here */}
             <BasicInfoForm
+              onPhoneTypeChange={handleChange}
               isEditing={isEditing}
               clientProfile={clientProfile}
               fieldLabelStyles={fieldLabelStyles}

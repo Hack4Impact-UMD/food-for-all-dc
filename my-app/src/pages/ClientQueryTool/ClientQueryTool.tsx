@@ -131,6 +131,7 @@ const CLIENT_DEFAULT_COLUMNS = [
   "__name",
   "address",
   "phone",
+  "phoneType",
   "deliveryDetails.dietaryRestrictions",
   "deliveryDetails.deliveryInstructions",
   "lastDeliveryDate",

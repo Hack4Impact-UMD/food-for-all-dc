@@ -39,6 +39,7 @@ const savedProfile = {
   dob: "",
   deliveryFreq: "",
   phone: "202-555-0100",
+  phoneType: "Cell",
   alternativePhone: "",
   adults: 1,
   children: 0,
@@ -859,6 +860,7 @@ describe("Profile address autocomplete lifecycle", () => {
         expect.anything(),
         expect.objectContaining({
           phone: "(202) 555-0101",
+          phoneType: "Unknown",
           alternativePhone: "(202) 555-0102",
         }),
         { merge: true }

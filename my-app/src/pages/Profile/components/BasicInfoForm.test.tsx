@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, expect, it, jest } from "@jest/globals";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { CaseWorker, ClientProfile } from "../../../types";
 import BasicInfoForm, { filterReferralEntityOptions } from "./BasicInfoForm";
 
@@ -21,6 +21,7 @@ const renderAutocomplete = (
   render(
     <BasicInfoForm
       clientProfile={{ headOfHousehold: "Adult" } as any}
+      onPhoneTypeChange={jest.fn()}
       isEditing
       errors={{}}
       renderField={() => null}
@@ -32,7 +33,7 @@ const renderAutocomplete = (
     />
   );
 
-  return screen.getByRole("combobox") as HTMLInputElement;
+  return screen.getByRole("combobox", { name: "" }) as HTMLInputElement;
 };
 
 const renderReferralDisplay = (
@@ -42,6 +43,7 @@ const renderReferralDisplay = (
   render(
     <BasicInfoForm
       clientProfile={{ headOfHousehold: "Adult", referralEntity } as any}
+      onPhoneTypeChange={jest.fn()}
       isEditing={false}
       errors={{}}
       renderField={() => null}
@@ -80,13 +82,16 @@ describe("filterReferralEntityOptions", () => {
 });
 
 describe("BasicInfoForm referral entity autocomplete", () => {
+  const referralOptions = () =>
+    within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.textContent);
+
   it("renders only the matching name for arbitrary typed text on the Client Profile page", async () => {
     const input = renderAutocomplete();
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "peter" } });
 
     await waitFor(() => {
-      expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      expect(referralOptions()).toEqual([
         "Peter Adams, Agency One",
         "Peter Brown, Agency Two",
       ]);
@@ -95,7 +100,7 @@ describe("BasicInfoForm referral entity autocomplete", () => {
     fireEvent.change(input, { target: { value: "rob" } });
 
     await waitFor(() => {
-      expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      expect(referralOptions()).toEqual([
         "Robin Smith, Other Agency",
       ]);
     });
@@ -110,7 +115,7 @@ describe("BasicInfoForm referral entity autocomplete", () => {
 
     fireEvent.click(screen.getByTitle("Open"));
 
-    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+    expect(referralOptions()).toEqual([
       "Edit Case Worker List",
       "Peter Adams, Agency One",
       "Peter Brown, Agency Two",
@@ -135,6 +140,7 @@ describe("BasicInfoForm referral entity autocomplete", () => {
 describe("BasicInfoForm spacing", () => {
   it("reserves DOB spacing only while editing", () => {
     const props = {
+      onPhoneTypeChange: jest.fn(),
       clientProfile: {} as any,
       errors: {},
       renderField: () => null,
@@ -155,8 +161,9 @@ describe("BasicInfoForm spacing", () => {
   });
 });
 
-describe("BasicInfoForm address error", () => {
+describe("BasicInfoForm contact fields", () => {
   const props = {
+    onPhoneTypeChange: jest.fn(),
     clientProfile: {} as any,
     errors: {},
     renderField: () => null,
@@ -167,6 +174,44 @@ describe("BasicInfoForm address error", () => {
     handleCaseWorkerChange: () => undefined,
     addressError: "This suggestion has no house number.",
   };
+
+  it("offers Voice only for a valid confirmed cell, including an alternative number", () => {
+    const clientProfile = {
+      phone: "202-555-0100",
+      phoneType: "Landline",
+      alternativePhone: "+1 (202) 555-0101",
+      alternativePhoneType: "Cell",
+    } as ClientProfile;
+    const { rerender } = render(
+      <BasicInfoForm {...props} clientProfile={clientProfile} isEditing={false} />
+    );
+    const link = screen.getByRole("link", { name: /view text history/i });
+    expect(link.textContent).toBe("");
+    expect(screen.getByRole("img", { name: "Primary phone: Landline" }).textContent).toBe("L");
+    expect(link.getAttribute("href")).toBe("https://voice.google.com/u/0/messages?itemId=t.%2B12025550101");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    rerender(
+      <BasicInfoForm {...props} clientProfile={{ ...clientProfile, alternativePhone: "bad" }} isEditing={false} />
+    );
+    expect(screen.queryByRole("link", { name: /view text history/i })).toBeNull();
+  });
+
+  it("marks unclassified numbers with U and skips empty numbers", () => {
+    render(<BasicInfoForm {...props} clientProfile={{ phone: "2025550100" } as ClientProfile} isEditing={false} />);
+    expect(screen.getByRole("img", { name: "Primary phone: Unknown" }).textContent).toBe("U");
+    expect(screen.queryByRole("img", { name: /alternative phone/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /view text history/i })).toBeNull();
+  });
+
+  it("defaults unclassified numbers to Unknown and disables the missing number selector", () => {
+    render(<BasicInfoForm {...props} clientProfile={{ phone: "2025550100" } as ClientProfile} isEditing />);
+    const primary = screen.getByRole("combobox", { name: "Primary phone type" });
+    expect(primary).toHaveProperty("value", "Unknown");
+    expect(screen.getByRole("combobox", { name: "Alternative phone type" })).toHaveProperty("disabled", true);
+    fireEvent.change(primary, { target: { value: "Cell" } });
+    expect(props.onPhoneTypeChange).toHaveBeenCalledTimes(1);
+  });
 
   it("shows the address error while editing", () => {
     render(<BasicInfoForm {...props} isEditing />);

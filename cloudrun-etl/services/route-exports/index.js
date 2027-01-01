@@ -72,6 +72,7 @@ const toCsv = (rows) => {
     ['quadrant', 'quadrant'],
     ['ward', 'ward'],
     ['phone', 'phone'],
+    ['phoneType', 'phoneType'],
     ['adults', 'adults'],
     ['children', 'children'],
     ['seniors', 'seniors'],
@@ -228,6 +229,9 @@ functions.http('emailDeliveryZip', async (req, res) => {
         quadrant: client.quadrant || '',
         ward: client.ward || '',
         phone: client.phone || '',
+        phoneType: String(client.phone ?? '').trim()
+          ? (['Cell', 'Landline'].includes(client.phoneType) ? client.phoneType : 'Unknown')
+          : '',
         adults: client.adults ?? 0,
         children: client.children ?? 0,
         seniors: client.seniors ?? 0,

@@ -1,5 +1,6 @@
 // Types for the read-only Client Query Tool (Ad-Hoc Query Tool)
 // Field allowlist + filter/query model shared by the UI and the query service.
+import { phoneTypes } from "../utils/clientPhone";
 
 export type QueryFieldType = "boolean" | "number" | "text" | "textList" | "timestamp";
 export type QueryFieldFormat = "phone" | "date";
@@ -161,6 +162,11 @@ const CLIENT_FIELDS: QueryFieldDef[] = [
   { field: "headOfHousehold", label: "Head of Household", type: "text" },
   { field: "email", label: "Email", type: "text" },
   { field: "alternativePhone", label: "Alternative Phone", type: "text", format: "phone" },
+  { field: "phoneType", label: "Phone Type", type: "text", options: phoneTypes, computed: true },
+  { field: "alternativePhoneType", label: "Alternative Phone Type", type: "text", options: phoneTypes, computed: true },
+  { field: "hasCellPhone", label: "Has Confirmed Cell Phone", type: "boolean", computed: true },
+  { field: "landlineOnly", label: "Landline Only", type: "boolean", computed: true },
+  { field: "hasUnknownPhoneType", label: "Has Unknown Phone Type", type: "boolean", computed: true },
   { field: "deliveryFreq", label: "Delivery Frequency", type: "text" },
   { field: "recurrence", label: "Recurrence", type: "text" },
   // Computed from tefapCertDate: the stored tefapCert flag is only refreshed when a

@@ -25,6 +25,8 @@ export interface DeliveryDetails {
   dietaryRestrictions: DietaryRestrictions;
 }
 
+export type PhoneType = "Cell" | "Landline" | "Unknown";
+
 export interface ClientProfile {
   famStartDate?: string | null;
   uid: string;
@@ -42,7 +44,9 @@ export interface ClientProfile {
   deliveryFreq: string;
   deliveries?: string[];
   phone: string;
+  phoneType?: PhoneType;
   alternativePhone: string;
+  alternativePhoneType?: PhoneType;
   referredDate?: string;
   adults: number;
   children: number;

@@ -307,6 +307,24 @@ describe("client-query-service", () => {
     expect(queryArgs.some((arg: any) => arg?.mocked === "limit")).toBe(false);
   });
 
+  it("checks both numbers for reminder calls without assuming legacy phones are landlines", async () => {
+    const phone = "2025550100";
+    const landline = { phone, phoneType: "Landline" };
+    mockGetDocs.mockResolvedValue(createSnapshot([
+      { id: "legacy", data: () => ({ phone }) },
+      { id: "home", data: () => landline },
+      { id: "both", data: () => ({ ...landline, alternativePhone: "2025550101", alternativePhoneType: "Cell" }) },
+      { id: "unsure", data: () => ({ ...landline, alternativePhone: "2025550102" }) },
+    ]));
+    const ids = async (field: string, value: boolean | string) =>
+      (await runClientQuery("clients", [makeFilter(field, "==", value)])).rows.map((row) => row.uid);
+    expect(await ids("landlineOnly", true)).toEqual(["home"]);
+    expect(await ids("hasCellPhone", false)).toEqual(["legacy", "home", "unsure"]);
+    expect(await ids("hasUnknownPhoneType", true)).toEqual(["legacy", "unsure"]);
+    expect(await ids("alternativePhoneType", "Cell")).toEqual(["both"]);
+    expect(await ids("phoneType", "Unknown")).toEqual(["legacy"]);
+  });
+
   it("filters TEFAP Certified on the cert date, not the stored flag", async () => {
     mockGetDocs.mockResolvedValue(
       createSnapshot([
