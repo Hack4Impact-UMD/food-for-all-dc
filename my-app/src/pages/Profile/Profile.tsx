@@ -1489,7 +1489,8 @@ const Profile = () => {
         const previousEndDate = previousProfile.endDate || null;
         const profileChanges: Partial<ClientProfile> = { ...updatedProfile };
         // An unrelated merge must not roll back another staff member's certification.
-        if (previousProfile.tefapCertDate === clientProfile.tefapCertDate) {
+        // Normalize first: the date input returns MM/DD/YYYY even when nothing changed.
+        if (convertDateForSave(previousProfile.tefapCertDate) === normalizedTefapCertDate) {
           delete profileChanges.tefapCert;
           delete profileChanges.tefapCertDate;
         }

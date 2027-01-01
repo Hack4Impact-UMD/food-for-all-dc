@@ -125,6 +125,23 @@ describe("createSubmission", () => {
     ).rejects.toThrow(message);
   });
 
+  it("tells staff to sign in again when their session has expired", async () => {
+    mockSave.mockRejectedValueOnce(
+      Object.assign(new Error("Unauthenticated"), { code: "functions/unauthenticated" })
+    );
+    await expect(
+      tefapSubmissionService.createSubmission(
+        {
+          clientId: "c1",
+          clientName: "Jane",
+          form: { id: "f1", name: "FY26", version: 1 },
+          values: [],
+        },
+        actor
+      )
+    ).rejects.toThrow("Sign in again");
+  });
+
   it("rejects a submission with no client", async () => {
     await expect(
       tefapSubmissionService.createSubmission(

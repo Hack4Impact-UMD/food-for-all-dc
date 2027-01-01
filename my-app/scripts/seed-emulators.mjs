@@ -150,7 +150,8 @@ const createAccount = async (account) => {
 const writeDoc = async (collection, id, data) =>
   request(`${FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents/${collection}/${id}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    // The Firestore emulator lets "owner" bypass the security rules.
+    headers: { "Content-Type": "application/json", Authorization: "Bearer owner" },
     body: JSON.stringify({ fields: toFirestoreFields(data) }),
   });
 

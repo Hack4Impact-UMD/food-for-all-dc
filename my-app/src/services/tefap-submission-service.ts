@@ -124,6 +124,12 @@ class TefapSubmissionService {
         submittedAt: new Date(),
       });
     } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "functions/unauthenticated") {
+        throw formatServiceError(
+          error,
+          "The TEFAP form was not saved because your session has expired. Sign in again and retry."
+        );
+      }
       if (
         error instanceof Error &&
         "code" in error &&

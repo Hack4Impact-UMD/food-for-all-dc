@@ -16,6 +16,7 @@ const mockSetDoc = jest.fn();
 const mockRefresh = jest.fn();
 const mockUpdateClient = jest.fn();
 const mockClearInstanceListeners = jest.fn();
+const mockRequireActual = jest.requireActual;
 const autocompleteInstances: MockAutocomplete[] = [];
 const savedCaseWorker = {
   id: "case-worker-1",
@@ -183,7 +184,10 @@ jest.mock("./components/DietaryPreferencesForm", () => () => null);
 jest.mock("./components/DeliveryLogForm", () => () => null);
 jest.mock("./components/HealthConditionsForm", () => () => null);
 jest.mock("./components/HealthCheckbox", () => () => null);
-jest.mock("./components/MiscellaneousForm", () => () => null);
+jest.mock("./components/MiscellaneousForm", () => ({
+  __esModule: true,
+  default: ({ renderField }: any) => renderField("tefapCertDate", "date"),
+}));
 jest.mock("./components/ProfileHeader", () => () => null);
 jest.mock("./Tags/TagManager", () => () => null);
 
@@ -247,8 +251,14 @@ jest.mock("./components/BasicInfoForm", () => ({
 
 jest.mock("./components/FormField", () => ({
   __esModule: true,
-  default: ({ fieldPath, value, isEditing, handleChange, addressInputRef }: any) =>
-    isEditing ? (
+  default: (props: any) => {
+    const { fieldPath, value, isEditing, handleChange, addressInputRef } = props;
+    if (fieldPath === "tefapCertDate") {
+      // The real date input reports MM/DD/YYYY on blur even when nothing changed.
+      const { default: FormField } = mockRequireActual("./components/FormField") as any;
+      return <FormField {...props} />;
+    }
+    return isEditing ? (
       <input
         aria-label={fieldPath}
         name={fieldPath}
@@ -258,7 +268,8 @@ jest.mock("./components/FormField", () => ({
       />
     ) : (
       <span>{String(value || "")}</span>
-    ),
+    );
+  },
 }));
 
 const emptySnapshot = {
@@ -452,6 +463,38 @@ describe("Profile address autocomplete lifecycle", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Referral entity is required");
     expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining("Referral entity is required"));
     expect(mockSetDoc).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["leaves out an untouched TEFAP date", null],
+    ["saves an edited TEFAP date", "2027-09-30"],
+  ])("%s after tabbing through its field", async (_name, edited) => {
+    const { container } = render(
+      <MemoryRouter initialEntries={["/profile/client-1"]}>
+        <Routes>
+          <Route path="/profile/:clientId" element={<Profile />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await screen.findByText("100 Main Street NW");
+    fireEvent.click(screen.getAllByTestId("EditIcon")[0].closest("button")!);
+    const input = container.querySelector<HTMLInputElement>('input[name="tefapCertDate"]')!;
+    expect(input.value).toBe("2026-09-30");
+    fireEvent.focus(input);
+    if (edited) fireEvent.change(input, { target: { value: edited } });
+    fireEvent.blur(input);
+    fireEvent.click(screen.getAllByRole("button", { name: "save" })[0]);
+
+    await waitFor(() => expect(mockSetDoc).toHaveBeenCalledTimes(2));
+    const payload = mockSetDoc.mock.calls[0][1] as Record<string, any>;
+    if (edited) {
+      expect(payload.tefapCertDate.toISOString().slice(0, 10)).toBe(edited);
+      expect(payload).toHaveProperty("tefapCert");
+    } else {
+      expect(payload).not.toHaveProperty("tefapCertDate");
+      expect(payload).not.toHaveProperty("tefapCert");
+    }
   });
 
   it("rebinds autocomplete after save and still populates the selected address", async () => {

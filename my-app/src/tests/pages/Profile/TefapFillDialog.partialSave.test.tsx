@@ -15,8 +15,11 @@ const mockZip = jest.fn<Promise<void>, unknown[]>();
 const mockHistory = jest.fn<Promise<TefapSubmission[]>, unknown[]>();
 const mockFill = jest.fn<Promise<{ bytes: Uint8Array; warnings: string[] }>, unknown[]>();
 const mockUpdateClient = jest.fn<Promise<void>, unknown[]>();
+const mockDefaultExpiry = jest.fn<string, unknown[]>();
+const mockListForms = jest.fn<TefapForm[], unknown[]>();
 const mockShowError = jest.fn();
 const mockShowSuccess = jest.fn();
+const mockShowWarning = jest.fn();
 
 const mockForm: TefapForm = {
   id: "form-1",
@@ -101,7 +104,11 @@ jest.mock("../../../auth/AuthProvider", () => ({
 }));
 
 jest.mock("../../../components/NotificationProvider", () => ({
-  useNotifications: () => ({ showError: mockShowError, showSuccess: mockShowSuccess }),
+  useNotifications: () => ({
+    showError: mockShowError,
+    showSuccess: mockShowSuccess,
+    showWarning: mockShowWarning,
+  }),
 }));
 
 jest.mock("../../../services/client-service", () => ({
@@ -158,14 +165,14 @@ jest.mock("../../../pages/Profile/components/TefapPdfForm", () => ({
 
 jest.mock("../../../services/tefap-form-service", () => ({
   tefapFormService: {
-    listForms: async () => [mockForm],
+    listForms: async () => mockListForms(),
     getForm: async () => mockForm,
     getTemplateBytes: async () => new Uint8Array([0]),
   },
 }));
 
 jest.mock("../../../services/tefap-submission-service", () => ({
-  defaultCertExpiry: () => "2027-01-01",
+  defaultCertExpiry: () => mockDefaultExpiry(),
   tefapSubmissionService: {
     listForClient: () => mockHistory(),
     createSubmission: (...args: unknown[]) => mockCreateSubmission(...args),
@@ -214,6 +221,8 @@ describe("TefapFillDialog partial save", () => {
     jest.clearAllMocks();
     URL.createObjectURL = jest.fn(() => "blob:preview");
     URL.revokeObjectURL = jest.fn();
+    mockDefaultExpiry.mockReturnValue("2099-09-30");
+    mockListForms.mockReturnValue([mockForm]);
     mockCreateSubmission.mockResolvedValue(saved);
     mockFill.mockResolvedValue({ bytes: new Uint8Array([1, 2, 3]), warnings: [] });
     mockArchive.mockResolvedValue(undefined);
@@ -285,7 +294,7 @@ describe("TefapFillDialog partial save", () => {
     expect(mockUpdateClient).toHaveBeenCalledTimes(2);
     expect(mockUpdateClient).toHaveBeenLastCalledWith("c1", {
       tefapCert: true,
-      tefapCertDate: "2027-01-01",
+      tefapCertDate: "2099-09-30",
       tefapSubmissionId: saved.id,
     });
   });
@@ -305,6 +314,82 @@ describe("TefapFillDialog partial save", () => {
     await pending;
     await screen.findByText("TEFAP 2026");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["archiving", mockArchive],
+    ["still saving", mockUpdateClient],
+  ])("warns about an archive failure after browser Back while %s", async (_stage, pending) => {
+    let settle!: () => void;
+    const paused = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    if (pending === mockUpdateClient) mockUpdateClient.mockReturnValueOnce(paused);
+    mockArchive.mockImplementationOnce(async () => {
+      if (pending === mockArchive) await paused;
+      throw new Error("Drive is unavailable.");
+    });
+    // The app runs in StrictMode, which also runs each effect's cleanup on mount.
+    const { unmount } = render(
+      <React.StrictMode>
+        <TefapFillDialog
+          open
+          clientId="c1"
+          client={client}
+          onClose={onClose}
+          onSubmitted={onSubmitted}
+        />
+      </React.StrictMode>
+    );
+    await reachReviewStep("4");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(pending).toHaveBeenCalled());
+    unmount();
+    settle();
+    await waitFor(() =>
+      expect(mockShowWarning).toHaveBeenCalledWith(
+        "TEFAP form saved, but archiving to Drive failed. Drive is unavailable.",
+        10000
+      )
+    );
+  });
+
+  it("tells staff who left mid-save to complete the form again when the profile write fails", async () => {
+    let fail!: (error: Error) => void;
+    mockUpdateClient.mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        fail = reject;
+      })
+    );
+    const { unmount } = renderDialog();
+    await reachReviewStep("4");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mockUpdateClient).toHaveBeenCalled());
+    unmount();
+    fail(new Error("offline"));
+    await waitFor(() =>
+      expect(mockShowError).toHaveBeenCalledWith(
+        expect.stringMatching(/offline\. Open the client's profile and complete the form again\.$/),
+        10000
+      )
+    );
+  });
+
+  it("warns that a template has expired and does not offer its date as the default", async () => {
+    mockDefaultExpiry.mockReturnValue("2020-09-30");
+    mockListForms.mockReturnValue([{ ...mockForm, effectiveTo: "2020-09-30" }]);
+    renderDialog();
+    fireEvent.click(await screen.findByText("TEFAP 2026"));
+    await screen.findByText(/This template expired 09\/30\/2020.*an admin must first update/);
+    fireEvent.change(await screen.findByLabelText(/Household size/, {}, { timeout: 3000 }), {
+      target: { value: "4" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    await screen.findByRole("button", { name: "Save" });
+    expect(screen.getByText(/This template expired/)).toBeTruthy();
+
+    expect(screen.getByLabelText(/Certification valid until/)).toHaveProperty("value", "");
+    expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
   });
 
   it("requires an expiry before saving and explains permanent archive failures", async () => {

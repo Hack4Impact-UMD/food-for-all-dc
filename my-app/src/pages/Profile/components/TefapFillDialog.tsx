@@ -94,6 +94,9 @@ interface TefapFillDialogProps {
 
 const STEPS = ["Choose form", "Fill in", "Review & save"];
 
+/** Save failures tell staff what to do next, so leave time to read them. */
+const NOTIFICATION_MS = 10000;
+
 export const buildFilledFileName = (
   client: Pick<ClientProfile, "firstName" | "lastName">,
   formName: string,
@@ -196,10 +199,15 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
 
   useEffect(
     () => () => {
+      // A save still running must report its result as a notification, not in this dialog.
+      saveAttempt.current += 1;
       if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
     },
     []
   );
+
+  const templateExpired =
+    !!selectedForm?.effectiveTo && !isTefapCertValid(selectedForm.effectiveTo);
 
   const handleChooseForm = useCallback(
     async (form: TefapForm) => {
@@ -221,7 +229,9 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
         setLoading(false);
       }
 
-      setCertExpiresOn(defaultCertExpiry(form));
+      // An expired template's own date would replace last year's form, so make staff enter one.
+      const expiry = defaultCertExpiry(form);
+      setCertExpiresOn(isTefapCertValid(expiry) ? expiry : "");
       setIssues([]);
       setStep(1);
     },
@@ -289,8 +299,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
   );
 
   const finishArchive = useCallback(
-    async (submission: TefapSubmission, download: boolean) => {
-      const attempt = saveAttempt.current;
+    async (submission: TefapSubmission, download: boolean, attempt: number) => {
       setArchiveError(undefined);
       const zip = download ? handleDownload(submission) : undefined;
       try {
@@ -299,7 +308,10 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
         const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
         const message = error instanceof Error ? error.message : "Check the Drive connection.";
         if (attempt !== saveAttempt.current) {
-          showWarning(`TEFAP form saved, but archiving to Drive failed. ${message}`);
+          showWarning(
+            `TEFAP form saved, but archiving to Drive failed. ${message}`,
+            NOTIFICATION_MS
+          );
           return;
         }
         setArchiveError({
@@ -329,7 +341,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
     try {
       let submission = recorded;
       if (submission && profileSaved) {
-        await finishArchive(submission, false);
+        await finishArchive(submission, false, attempt);
         return;
       }
       if (!submission) {
@@ -348,7 +360,10 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
           );
           setRecorded(submission);
         } catch (error) {
-          showError(error instanceof Error ? error.message : "Failed to save the TEFAP form.");
+          showError(
+            error instanceof Error ? error.message : "Failed to save the TEFAP form.",
+            NOTIFICATION_MS
+          );
           return;
         }
       }
@@ -371,7 +386,10 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
         showError(
           "The TEFAP form was saved, but the client's certification date could not be " +
             `updated: ${error instanceof Error ? error.message : "unknown error"}. ` +
-            "Press Retry - the form will not be recorded twice, and its answers are now locked."
+            (attempt === saveAttempt.current
+              ? "Press Retry - the form will not be recorded twice, and its answers are now locked."
+              : "Open the client's profile and complete the form again."),
+          NOTIFICATION_MS
         );
         return;
       }
@@ -379,7 +397,7 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
       setProfileSaved(true);
       showSuccess("TEFAP form saved.");
       onSubmitted(certExpiresOn);
-      await finishArchive(submission, true);
+      await finishArchive(submission, true, attempt);
     } finally {
       if (attempt === saveAttempt.current) setSaving(false);
     }
@@ -453,6 +471,14 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
           <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}>
             <CircularProgress size={28} />
           </Box>
+        )}
+
+        {step > 0 && templateExpired && !recorded && !loading && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            This template expired {deliveryDate.toDisplayString(selectedForm.effectiveTo)}. To renew
+            a client, an admin must first update its expiry date under Upload TEFAP Forms. Enter a
+            past date only to correct last year&apos;s form.
+          </Alert>
         )}
 
         {step === 0 && !loading && (
@@ -631,9 +657,11 @@ const TefapFillDialog: React.FC<TefapFillDialogProps> = ({
                   helperText={
                     !certExpiresOn
                       ? "Enter a certification expiry date before saving."
-                      : selectedForm.effectiveTo
-                        ? "Defaults to this form's expiry date"
-                        : "Defaults to Sept 30, the end of the fiscal year"
+                      : templateExpired
+                        ? undefined
+                        : selectedForm.effectiveTo
+                          ? "Defaults to this form's expiry date"
+                          : "Defaults to Sept 30, the end of the fiscal year"
                   }
                 />
                 <Stack direction="row" spacing={1} alignItems="center">

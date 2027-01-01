@@ -43,6 +43,13 @@ export async function saveSubmission(db: Firestore, uid: string, input: Input) {
     );
     // Field-map versions share the original PDF. Undated templates follow the federal FY.
     const year = form.effectiveTo ? Number(form.effectiveTo.slice(0, 4)) : fiscalYear(now);
+    // A longer certification belongs to a later year and would replace this year's form.
+    if (certExpiresOn > `${year}-09-30` && certExpiresOn > (form.effectiveTo || "")) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Not saved: this certification date is past the template's fiscal year. Check the date, or ask an admin to update the template's expiry date to the end of the new fiscal year under Upload TEFAP Forms."
+      );
+    }
     const versions = await tx.get(forms.where("storagePath", "==", path));
     const versionIds = new Set(versions.docs.map((v) => v.id));
     const previous = await tx.get(submissions.where("clientId", "==", clientId));
