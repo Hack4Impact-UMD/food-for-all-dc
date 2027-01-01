@@ -318,6 +318,7 @@ const Profile = () => {
   const [prevTags, setPrevTags] = useState<string[] | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [prevClientProfile, setPrevClientProfile] = useState<ClientProfile | null>(null);
+  const lastValidPhones = useRef<Partial<Record<"phone" | "alternativePhone", string>>>({});
   const [clientProfile, setClientProfile] = useState<ClientProfile>({
     uid: "",
     firstName: "",
@@ -533,6 +534,8 @@ const Profile = () => {
 
       const normalizedData = {
         ...data,
+        phone: String(data.phone ?? ""),
+        alternativePhone: String(data.alternativePhone ?? ""),
         gender: normalizeGender(data.gender),
         tefapCert: normalizeBooleanField(data.tefapCert),
         activeStatus: computeClientActiveStatus(
@@ -987,17 +990,17 @@ const Profile = () => {
       }));
     } else if (name === "phone" || name === "alternativePhone") {
       const normalizedValue = normalizePhoneInput(value);
-      setClientProfile((prevState) => {
-        const typeField = name === "phone" ? "phoneType" : "alternativePhoneType";
-        const previous = formatPhoneNumberForSave(prevState[name] || "");
-        return {
-          ...prevState,
-          [name]: normalizedValue,
-          [typeField]: previous && previous === formatPhoneNumberForSave(normalizedValue)
-            ? prevState[typeField]
-            : "Unknown",
-        };
-      });
+      const typeField = name === "phone" ? "phoneType" : "alternativePhoneType";
+      const previous = formatPhoneNumberForSave(String(clientProfile[name] ?? ""));
+      const next = formatPhoneNumberForSave(normalizedValue);
+      // Partial edits aren't replacements until the user enters a different valid number.
+      if (previous) lastValidPhones.current[name] = previous;
+      const replaced = next && next !== lastValidPhones.current[name];
+      setClientProfile((prevState) => ({
+        ...prevState,
+        [name]: normalizedValue,
+        [typeField]: replaced ? "Unknown" : prevState[typeField],
+      }));
       setErrors((previousErrors) => {
         const newErrors = { ...previousErrors };
         const phoneError = getProfilePhoneError(normalizedValue, name === "phone");

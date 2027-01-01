@@ -40,16 +40,22 @@ export function PhoneBadge({ phone, phoneType, label = "Primary" }: PhoneProps &
     );
   }
   return (
-    <Tooltip title="Cell: view text history in Google Voice (new tab)" arrow>
+    <Tooltip title="Cell: view text history in Google Voice (new tab). Check that you're in the FFA account." arrow>
       <IconButton
         href={url}
         target="_blank"
         rel="noopener noreferrer"
         onClick={(event) => event.stopPropagation()}
-        aria-label={`View text history for ${label.toLowerCase()} phone in Google Voice (new tab)`}
+        aria-label={`View text history for ${label.toLowerCase()} phone ${number} in Google Voice (new tab)`}
         sx={{
           ...badgeStyles,
           p: 0,
+          "&::after": {
+            content: '""',
+            position: "absolute",
+            width: 24,
+            height: 24,
+          },
           bgcolor: "#137333",
           "&:hover": { bgcolor: "#0d5626" },
           "&.Mui-focusVisible": { outline: "2px solid var(--color-primary)", outlineOffset: 2 },
@@ -74,10 +80,11 @@ export function ClientPhoneCell({ phone, phoneType }: PhoneProps) {
         display: "inline-flex",
         alignItems: "center",
         gap: 0.5,
-        whiteSpace: "nowrap",
+        maxWidth: "100%",
+        whiteSpace: "normal",
       }}
     >
-      {number}
+      <Box component="span" sx={{ minWidth: 0, overflowWrap: "anywhere" }}>{number}</Box>
       <PhoneBadge phone={number} phoneType={phoneType} />
     </Box>
   );

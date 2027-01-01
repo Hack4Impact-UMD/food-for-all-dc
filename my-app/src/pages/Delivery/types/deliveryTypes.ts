@@ -1,6 +1,5 @@
 import { DeliveryDetails, DietaryRestrictions } from "../../../types";
 import type { PhoneType } from "../../../types/client-types";
-import { displayClientPhone } from "../../../utils/clientPhone";
 
 export interface RowData {
   id: string;
@@ -197,7 +196,10 @@ export const fields: Field[] = [
     key: "phone",
     label: "Phone Number",
     type: "text",
-    compute: (data: RowData) => displayClientPhone(data.phone, data.phoneType),
+    compute: (data: RowData) => {
+      const number = data.phone || "N/A";
+      return number;
+    },
     width: "12%",
   },
   { key: "ward", label: "Ward", type: "text", width: "10%" },

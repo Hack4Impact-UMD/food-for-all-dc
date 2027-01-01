@@ -15,6 +15,7 @@ import { ClientProfile } from "../../../types";
 import { ClientProfileKey, InputType } from "../types";
 import { CaseWorker } from "../../../types";
 import { formatPhoneNumber } from "../../../utils";
+import { formatPhoneNumberForSave } from "../../../utils/format";
 import { phoneTypeFor, phoneTypes } from "../../../utils/clientPhone";
 
 export interface BasicInfoFormProps {
@@ -66,7 +67,7 @@ const PhoneActions = ({
           name={typeField}
           aria-label={`${label} phone type`}
           value={type}
-          disabled={!phone.trim()}
+          disabled={!formatPhoneNumberForSave(phone)}
           onChange={onPhoneTypeChange}
           sx={{ font: "inherit", p: 0.75, border: 1, borderColor: "divider", borderRadius: 1 }}
         >

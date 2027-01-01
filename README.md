@@ -82,7 +82,9 @@ The system handles client intake, delivery scheduling, route optimization, and r
 ## Client phones and Google Voice
 
 In profile edit mode, set each number to **Cell**, **Landline**, or **Unknown**.
-Existing numbers default to Unknown. Replacing a number resets its type.
+Existing numbers default to Unknown. Enter a valid number before selecting its
+type. Replacing it resets its type; correcting a typo back to the same number
+preserves it. Calendar cards and printed routes label only confirmed types.
 The circles on profiles and in the client and delivery spreadsheets' Phone
 columns show **L** for landline or **U** for unknown.
 For valid cell numbers, the green phone icon opens Google Voice in a new tab.

@@ -11,7 +11,9 @@ export const phoneTypeLabel = (phone: string | undefined, type: unknown) =>
 
 export const displayClientPhone = (phone: string | undefined, type: unknown) => {
   const number = String(phone ?? "").trim();
-  return number ? `${number} (${phoneTypeFor(number, type)})` : "N/A";
+  if (!number) return "N/A";
+  const classification = phoneTypeFor(number, type);
+  return classification === "Unknown" ? number : `${number} (${classification})`;
 };
 
 export const googleVoiceUrl = (phone: string, type: unknown): string | null => {

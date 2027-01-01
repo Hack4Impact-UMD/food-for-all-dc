@@ -10,7 +10,7 @@ it("opens Voice in a new tab without activating the spreadsheet row", () => {
       <ClientPhoneCell phone="(202) 555-0100" phoneType="Cell" />
     </div>
   );
-  const link = screen.getByRole("link", { name: /google voice/i });
+  const link = screen.getByRole("link", { name: /\(202\) 555-0100 in google voice/i });
   expect(link.getAttribute("href")).toBe("https://voice.google.com/u/0/messages?itemId=t.%2B12025550100");
   expect(link.getAttribute("target")).toBe("_blank");
   expect(link.getAttribute("rel")).toBe("noopener noreferrer");
