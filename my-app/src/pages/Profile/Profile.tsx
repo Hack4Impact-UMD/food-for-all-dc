@@ -2454,7 +2454,7 @@ const Profile = () => {
         };
       }
 
-      if (type === "text" && name === "otherText") {
+      if ((type === "text" || type === "textarea") && name === "otherText") {
         const value = e.target.value;
         return {
           ...prevState,
@@ -2488,7 +2488,7 @@ const Profile = () => {
         };
       }
 
-      if (type === "text" && name === "otherText") {
+      if ((type === "text" || type === "textarea") && name === "otherText") {
         const value = e.target.value;
         return {
           ...prevState,
@@ -2522,7 +2522,7 @@ const Profile = () => {
         };
       }
 
-      if (type === "text" && name === "otherText") {
+      if ((type === "text" || type === "textarea") && name === "otherText") {
         const value = e.target.value;
         return {
           ...prevState,

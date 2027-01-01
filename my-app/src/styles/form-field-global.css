@@ -173,6 +173,12 @@ textarea:not(.MuiInputBase-inputMultiline) {
 .MuiInputBase-inputMultiline {
   min-height: 56px !important;
   height: auto;
+  /* Never animate size: MUI measures a hidden copy of this element, and a width still
+     mid-transition gives a stale height that hides the last lines when a field opens for
+     editing or the window is resized. */
+  transition:
+    border-color 0.2s ease-in-out,
+    box-shadow 0.2s ease-in-out;
 }
 
 /* Make sure date fields have the same height */
