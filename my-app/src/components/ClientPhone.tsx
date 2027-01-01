@@ -70,6 +70,7 @@ export function ClientPhoneCell({ phone, phoneType }: PhoneProps) {
       sx={{
         // The status icon's visible circle spans 20 of its 24 viewBox units.
         "--phone-badge-size": "calc(1.1rem * 20 / 24)",
+        '& [role="img"]': { cursor: "default" },
         display: "inline-flex",
         alignItems: "center",
         gap: 0.5,
